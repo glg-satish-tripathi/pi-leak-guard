@@ -1,0 +1,36 @@
+{
+  "name": "pi-secret-redact",
+  "version": "0.1.0",
+  "description": "Pi extension that detects and redacts credentials in pasted input and tool output before they reach the model.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "secrets",
+    "redaction",
+    "security"
+  ],
+  "files": [
+    "src",
+    "python",
+    "secret-redact.example.json",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

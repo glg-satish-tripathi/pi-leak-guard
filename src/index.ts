@@ -1,5 +1,5 @@
 /**
- * pi-secret-redact
+ * pi-leak-guard
  *
  * Detects credentials in user input and tool output and replaces them with
  * placeholders like [REDACTED:password#1] before anything reaches the model.
@@ -14,14 +14,22 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_CONFIG, globalConfigPath, type LoadedConfig, loadConfig, type RedactConfig } from "./config.ts";
+import {
+	DEFAULT_CONFIG,
+	globalConfigPath,
+	type LoadedConfig,
+	loadConfig,
+	migrateLegacyDataDir,
+	type RedactConfig,
+} from "./config.ts";
+import { gitleaksInfo } from "./detectors/gitleaks.ts";
 import { KnownSecrets } from "./detectors/known.ts";
-import { CredSweeperEngine } from "./engines/credsweeper.ts";
+import { CredSweeperEngine, isManagedInstallIncomplete } from "./engines/credsweeper.ts";
 import { maxPlaceholderNumber, Vault } from "./redactor.ts";
 import { Scanner, type ScanOutcome } from "./scanner.ts";
 import { runSetup } from "./setup.ts";
 
-const STATUS_KEY = "secret-redact";
+const STATUS_KEY = "leak-guard";
 
 /** Message fields that never carry user-visible text (ids, signatures, image data, ...). */
 const SKIP_KEYS = new Set([
@@ -119,10 +127,10 @@ function restoreInPlace(node: unknown, vault: Vault, depth = 0): number {
 	return restored;
 }
 
-export default function secretRedact(pi: ExtensionAPI) {
+export default function leakGuard(pi: ExtensionAPI) {
 	let loaded: LoadedConfig = { config: structuredClone(DEFAULT_CONFIG), sources: [], warnings: [] };
 	let config: RedactConfig = loaded.config;
-	/** `/redact on|off` override for this session. */
+	/** `/leak-guard on|off` override for this session. */
 	let sessionEnabled: boolean | undefined;
 
 	const vault = new Vault();
@@ -150,11 +158,11 @@ export default function secretRedact(pi: ExtensionAPI) {
 	const updateStatus = (ctx: ExtensionContext) => {
 		if (!ctx.hasUI) return;
 		if (!isEnabled()) {
-			ctx.ui.setStatus(STATUS_KEY, "🔓 redact: OFF");
+			ctx.ui.setStatus(STATUS_KEY, "🔓 leak-guard: OFF");
 			return;
 		}
 		const total = stats.input + stats.toolResults + stats.context;
-		ctx.ui.setStatus(STATUS_KEY, `🔒 redact: ${engineLabel()}${total ? ` · ${total}` : ""}`);
+		ctx.ui.setStatus(STATUS_KEY, `🔒 leak-guard: ${engineLabel()}${total ? ` · ${total}` : ""}`);
 	};
 
 	const reportEngineError = (ctx: ExtensionContext, err: string | undefined) => {
@@ -162,7 +170,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 		engineErrorShown = true;
 		if (ctx.hasUI) {
 			ctx.ui.notify(
-				`secret-redact: CredSweeper unavailable (${err}). Built-in detectors are still active. See /redact status.`,
+				`leak-guard: CredSweeper unavailable (${err}). Built-in detectors are still active. See /leak-guard status.`,
 				"warning",
 			);
 		}
@@ -181,6 +189,8 @@ export default function secretRedact(pi: ExtensionAPI) {
 	// ---------------------------------------------------------------- session
 
 	pi.on("session_start", async (_event, ctx) => {
+		const migrated = migrateLegacyDataDir();
+		if (migrated && ctx.hasUI) ctx.ui.notify(`leak-guard: ${migrated}`, "info");
 		reload(ctx);
 		try {
 			vault.seedCounter(maxPlaceholderNumber(JSON.stringify(ctx.sessionManager.getEntries())));
@@ -188,10 +198,10 @@ export default function secretRedact(pi: ExtensionAPI) {
 			// best effort
 		}
 		if (ctx.hasUI) {
-			for (const w of loaded.warnings) ctx.ui.notify(`secret-redact: ${w}`, "warning");
+			for (const w of loaded.warnings) ctx.ui.notify(`leak-guard: ${w}`, "warning");
 			if (config.engine === "credsweeper" && !engine.isInstalled()) {
 				ctx.ui.notify(
-					"secret-redact: engine is set to credsweeper but it is not installed. Run /redact setup. Using built-in detectors.",
+					"leak-guard: engine is set to credsweeper but it is not installed. Run /leak-guard setup. Using built-in detectors.",
 					"warning",
 				);
 			}
@@ -223,14 +233,14 @@ export default function secretRedact(pi: ExtensionAPI) {
 				stats.blocked++;
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`secret-redact: scan failed, message NOT sent (${(err as Error).message}). Use /redact off to bypass.`,
+						`leak-guard: scan failed, message NOT sent (${(err as Error).message}). Use /leak-guard off to bypass.`,
 						"error",
 					);
 				}
 				keepDraft();
 				return { action: "handled" };
 			}
-			if (ctx.hasUI) ctx.ui.notify(`secret-redact: scan failed, sending unscanned (${(err as Error).message})`, "warning");
+			if (ctx.hasUI) ctx.ui.notify(`leak-guard: scan failed, sending unscanned (${(err as Error).message})`, "warning");
 			return { action: "continue" };
 		}
 		reportEngineError(ctx, outcome.engineError);
@@ -241,7 +251,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 		if (config.mode === "block") {
 			stats.blocked++;
 			if (ctx.hasUI) {
-				ctx.ui.notify(`secret-redact: message NOT sent, it contains ${what}. Remove them or use /redact off.`, "error");
+				ctx.ui.notify(`leak-guard: message NOT sent, it contains ${what}. Remove them or use /leak-guard off.`, "error");
 			}
 			keepDraft();
 			return { action: "handled" };
@@ -261,7 +271,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 		}
 
 		stats.input += outcome.count;
-		if (ctx.hasUI) ctx.ui.notify(`secret-redact: redacted ${what} from your message.`, "warning");
+		if (ctx.hasUI) ctx.ui.notify(`leak-guard: redacted ${what} from your message.`, "warning");
 		updateStatus(ctx);
 		return { action: "transform", text: outcome.text, images: event.images };
 	});
@@ -314,16 +324,18 @@ export default function secretRedact(pi: ExtensionAPI) {
 			}
 
 			if (count === 0) return;
+			// The same secret can appear in several blocks and in structured content; count it once.
+			count = new Set(values).size || count;
 			const what = summary(count, types);
 
 			if (config.mode === "block") {
 				stats.blocked++;
-				if (ctx.hasUI) ctx.ui.notify(`secret-redact: withheld ${event.toolName} output containing ${what}.`, "error");
+				if (ctx.hasUI) ctx.ui.notify(`leak-guard: withheld ${event.toolName} output containing ${what}.`, "error");
 				return {
 					content: [
 						{
 							type: "text",
-							text: `[secret-redact] The output of this ${event.toolName} call was withheld because it contains ${what}. Ask the user how to proceed.`,
+							text: `[leak-guard] The output of this ${event.toolName} call was withheld because it contains ${what}. Ask the user how to proceed.`,
 						},
 					],
 				};
@@ -342,7 +354,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 			}
 
 			stats.toolResults += count;
-			if (ctx.hasUI) ctx.ui.notify(`secret-redact: redacted ${what} from ${event.toolName} output.`, "warning");
+			if (ctx.hasUI) ctx.ui.notify(`leak-guard: redacted ${what} from ${event.toolName} output.`, "warning");
 			updateStatus(ctx);
 			return structured !== undefined && structuredChanged
 				? { content: newContent, structuredContent: structured }
@@ -352,16 +364,16 @@ export default function secretRedact(pi: ExtensionAPI) {
 		} catch (err) {
 			const msg = (err as Error).message;
 			if (!config.failClosed) {
-				if (ctx.hasUI) ctx.ui.notify(`secret-redact: scan of ${event.toolName} output failed (${msg}); sent unscanned.`, "warning");
+				if (ctx.hasUI) ctx.ui.notify(`leak-guard: scan of ${event.toolName} output failed (${msg}); sent unscanned.`, "warning");
 				return;
 			}
 			stats.blocked++;
-			if (ctx.hasUI) ctx.ui.notify(`secret-redact: scan of ${event.toolName} output failed; output withheld (${msg}).`, "error");
+			if (ctx.hasUI) ctx.ui.notify(`leak-guard: scan of ${event.toolName} output failed; output withheld (${msg}).`, "error");
 			return {
 				content: [
 					{
 						type: "text",
-						text: `[secret-redact] Output withheld: the secret scan failed (${msg}). Ask the user to check /redact status.`,
+						text: `[leak-guard] Output withheld: the secret scan failed (${msg}). Ask the user to check /leak-guard status.`,
 					},
 				],
 			};
@@ -412,7 +424,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 		if (fresh > 0) {
 			stats.context += fresh;
 			if (ctx.hasUI) {
-				ctx.ui.notify(`secret-redact: safety net redacted ${summary(fresh, freshTypes)} from the conversation.`, "warning");
+				ctx.ui.notify(`leak-guard: safety net redacted ${summary(fresh, freshTypes)} from the conversation.`, "warning");
 			}
 			updateStatus(ctx);
 		}
@@ -437,7 +449,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 				return {
 					block: true,
 					reason:
-						`secret-redact: ${unknown.join(", ")} cannot be restored because the original value is no longer in memory ` +
+						`leak-guard: ${unknown.join(", ")} cannot be restored because the original value is no longer in memory ` +
 						"(for example after a restart, reload or fork). Writing the placeholder would overwrite the real secret. " +
 						"Ask the user to make this change manually or to paste the value again.",
 				};
@@ -464,7 +476,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 					stats.blocked++;
 					return {
 						block: true,
-						reason: `secret-redact: writing ${novel.join(", ")} to a new location needs user approval, which is unavailable in this mode.`,
+						reason: `leak-guard: writing ${novel.join(", ")} to a new location needs user approval, which is unavailable in this mode.`,
 					};
 				}
 				const ok = await ctx.ui.confirm(
@@ -475,7 +487,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 					stats.blocked++;
 					return {
 						block: true,
-						reason: `secret-redact: the user declined writing ${novel.join(", ")} to ${rawPath ?? "this location"}.`,
+						reason: `leak-guard: the user declined writing ${novel.join(", ")} to ${rawPath ?? "this location"}.`,
 					};
 				}
 			}
@@ -483,7 +495,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 			const restored = restoreInPlace(input, vault);
 			stats.restored += restored;
 			if (ctx.hasUI && restored) {
-				ctx.ui.notify(`secret-redact: restored ${plural(restored, "secret")} into ${name} (hidden from the model).`, "info");
+				ctx.ui.notify(`leak-guard: restored ${plural(restored, "secret")} into ${name} (hidden from the model).`, "info");
 			}
 			return;
 		}
@@ -493,7 +505,7 @@ export default function secretRedact(pi: ExtensionAPI) {
 			return {
 				block: true,
 				reason:
-					`secret-redact: the arguments contain redacted placeholder(s) ${list}. The real values are hidden from you and are ` +
+					`leak-guard: the arguments contain redacted placeholder(s) ${list}. The real values are hidden from you and are ` +
 					`not substituted into ${name} commands, so secrets cannot leave through shell commands. ` +
 					"Use the edit/write tools to change files that contain them, or ask the user to run this step.",
 			};
@@ -512,8 +524,8 @@ export default function secretRedact(pi: ExtensionAPI) {
 		{ value: "reload", label: "reload – re-read config and known secrets" },
 	];
 
-	pi.registerCommand("redact", {
-		description: "Secret redaction: status | on | off | test <text> | allow <value> | setup | reload",
+	pi.registerCommand("leak-guard", {
+		description: "Leak Guard (secret redaction): status | on | off | test <text> | allow <value> | setup | reload",
 		getArgumentCompletions: (prefix: string) => {
 			const items = SUBCOMMANDS.filter((s) => s.value.startsWith(prefix.trim()));
 			return items.length ? items : null;
@@ -527,18 +539,18 @@ export default function secretRedact(pi: ExtensionAPI) {
 			switch (sub) {
 				case "on":
 					sessionEnabled = true;
-					ctx.ui.notify("secret-redact: enabled.", "info");
+					ctx.ui.notify("leak-guard: enabled.", "info");
 					break;
 
 				case "off":
 					sessionEnabled = false;
-					ctx.ui.notify("secret-redact: DISABLED for this session. Secrets will be sent to the model as-is.", "warning");
+					ctx.ui.notify("leak-guard: DISABLED for this session. Secrets will be sent to the model as-is.", "warning");
 					break;
 
 				case "test": {
 					const text = rest || ctx.ui.getEditorText();
 					if (!text) {
-						ctx.ui.notify("Usage: /redact test <text>  (or type text in the editor and run /redact test)", "info");
+						ctx.ui.notify("Usage: /leak-guard test <text>  (or type text in the editor and run /leak-guard test)", "info");
 						break;
 					}
 					// Preview with a throwaway vault so test values do not affect the session.
@@ -556,13 +568,13 @@ export default function secretRedact(pi: ExtensionAPI) {
 
 				case "allow":
 					if (!rest) {
-						ctx.ui.notify("Usage: /redact allow <exact value>", "info");
+						ctx.ui.notify("Usage: /leak-guard allow <exact value>", "info");
 						break;
 					}
 					scanner.sessionAllow.add(rest);
 					contextCache.clear();
 					ctx.ui.notify(
-						`secret-redact: value allowed for this session. To make it permanent add it to allowlist.values in ${globalConfigPath()}.`,
+						`leak-guard: value allowed for this session. To make it permanent add it to allowlist.values in ${globalConfigPath()}.`,
 						"info",
 					);
 					break;
@@ -577,20 +589,26 @@ export default function secretRedact(pi: ExtensionAPI) {
 					engine.reset();
 					engineErrorShown = false;
 					ctx.ui.notify(
-						`secret-redact: reloaded (${loaded.sources.length ? loaded.sources.join(", ") : "defaults"}).`,
+						`leak-guard: reloaded (${loaded.sources.length ? loaded.sources.join(", ") : "defaults"}).`,
 						"info",
 					);
-					for (const w of loaded.warnings) ctx.ui.notify(`secret-redact: ${w}`, "warning");
+					for (const w of loaded.warnings) ctx.ui.notify(`leak-guard: ${w}`, "warning");
 					break;
 
 				case "status": {
 					const lines = [
-						`secret-redact: ${isEnabled() ? "ENABLED" : "DISABLED"}${sessionEnabled !== undefined ? " (session override)" : ""}`,
+						`leak-guard: ${isEnabled() ? "ENABLED" : "DISABLED"}${sessionEnabled !== undefined ? " (session override)" : ""}`,
 						`mode: ${config.mode}   fail closed: ${config.failClosed}`,
 						`scanning: input=${config.scanInput} tools=${config.scanToolResults ? config.tools.join(",") : "off"} context=${config.scanContext}`,
 						`engine: ${engineLabel()}  [config: ${config.engine}]`,
-						`credsweeper: ${engine.isInstalled() ? `installed (${engine.pythonPath()})` : "not installed – run /redact setup"}` +
+						`credsweeper: ${engine.isInstalled() ? `installed (${engine.pythonPath()})` : isManagedInstallIncomplete() ? "setup incomplete – run /leak-guard setup again" : "not installed – run /leak-guard setup"}` +
 							`${engine.version ? ` v${engine.version}` : ""} state=${engine.state}${engine.lastError ? ` error=${engine.lastError}` : ""}`,
+						(() => {
+							if (!config.gitleaks.enabled) return "gitleaks rules: off";
+							const g = gitleaksInfo();
+							return `gitleaks rules: ${g.rules} (gitleaks@${g.commit.slice(0, 12)})${g.failed.length ? ` failed=${g.failed.join(",")}` : ""}${config.gitleaks.disabledRules.length ? ` disabled=${config.gitleaks.disabledRules.join(",")}` : ""}`;
+						})(),
+						`decode: base64=${config.decode.base64} hex=${config.decode.hex}`,
 						`known local secrets: ${known.size}${known.sourceList.length ? ` from ${known.sourceList.join(", ")}` : ""}`,
 						`placeholders this session: ${vault.size}`,
 						`redacted: input=${stats.input} tool output=${stats.toolResults} safety net=${stats.context}   restored=${stats.restored}   blocked=${stats.blocked}`,

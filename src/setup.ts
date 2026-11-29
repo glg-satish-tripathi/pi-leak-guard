@@ -1,7 +1,12 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { extensionDataDir, type RedactConfig } from "./config.ts";
-import { type CredSweeperEngine, managedPythonPath, managedVenvDir } from "./engines/credsweeper.ts";
+import {
+	type CredSweeperEngine,
+	installMarkerPath,
+	managedPythonPath,
+	managedVenvDir,
+} from "./engines/credsweeper.ts";
 
 type Step = { cmd: string; args: string[]; label: string };
 
@@ -31,7 +36,7 @@ function tail(s: string, lines = 8): string {
 }
 
 /**
- * `/redact setup`: create a private virtual environment under pi's agent dir and
+ * `/leak-guard setup`: create a private virtual environment under pi's agent dir and
  * install a pinned CredSweeper into it. Always asks before doing anything.
  */
 export async function runSetup(
@@ -41,7 +46,7 @@ export async function runSetup(
 	engine: CredSweeperEngine,
 ): Promise<void> {
 	if (!ctx.hasUI) {
-		console.error("secret-redact: /redact setup needs an interactive session.");
+		console.error("leak-guard: /leak-guard setup needs an interactive session.");
 		return;
 	}
 
@@ -52,26 +57,34 @@ export async function runSetup(
 
 	const uv = await tryExec(pi, "uv", ["--version"]);
 	if (uv && uv.code === 0) {
-		steps.push({ cmd: "uv", args: ["venv", "--python", "3.12", venv], label: "Create Python 3.12 environment (uv)" });
+		steps.push({
+			cmd: "uv",
+			args: ["venv", "--clear", "--python", "3.12", venv],
+			label: "Create Python 3.12 environment (uv)",
+		});
 		steps.push({ cmd: "uv", args: ["pip", "install", "--python", python, pkg], label: `Install ${pkg} (uv)` });
 	} else {
 		const sysPython = await findPython(pi);
 		if (!sysPython) {
 			ctx.ui.notify(
-				"secret-redact: CredSweeper needs Python 3.11+ and none was found.\n" +
-					"Install uv (https://docs.astral.sh/uv/) or Python 3.11+, then run /redact setup again.\n" +
+				"leak-guard: CredSweeper needs Python 3.11+ and none was found.\n" +
+					"Install uv (https://docs.astral.sh/uv/) or Python 3.11+, then run /leak-guard setup again.\n" +
 					"The built-in detectors keep working without it.",
 				"error",
 			);
 			return;
 		}
-		steps.push({ cmd: sysPython, args: ["-m", "venv", venv], label: `Create environment (${sysPython} -m venv)` });
+		steps.push({
+			cmd: sysPython,
+			args: ["-m", "venv", "--clear", venv],
+			label: `Create environment (${sysPython} -m venv)`,
+		});
 		steps.push({ cmd: python, args: ["-m", "pip", "install", "--upgrade", "pip"], label: "Upgrade pip" });
 		steps.push({ cmd: python, args: ["-m", "pip", "install", pkg], label: `Install ${pkg}` });
 	}
 
 	const ok = await ctx.ui.confirm(
-		"Install CredSweeper for secret-redact?",
+		"Install CredSweeper for leak-guard?",
 		[
 			"This enables the optional CredSweeper engine (rules + ML) on top of the built-in detectors.",
 			"",
@@ -84,34 +97,48 @@ export async function runSetup(
 		].join("\n"),
 	);
 	if (!ok) {
-		ctx.ui.notify("secret-redact: setup cancelled.", "info");
+		ctx.ui.notify("leak-guard: setup cancelled.", "info");
 		return;
 	}
 
 	mkdirSync(extensionDataDir(), { recursive: true });
 	engine.stop();
+	// Remove any old marker so a failed run is never mistaken for a working install.
+	rmSync(installMarkerPath(), { force: true });
+
+	// Final step: prove the package imports in the venv before marking it installed.
+	steps.push({
+		cmd: python,
+		args: ["-c", "import credsweeper; print(credsweeper.__version__)"],
+		label: "Verify CredSweeper imports",
+	});
 
 	for (const [i, step] of steps.entries()) {
-		ctx.ui.setStatus("secret-redact", `redact: setup ${i + 1}/${steps.length}…`);
-		ctx.ui.notify(`secret-redact: ${step.label}…`, "info");
+		ctx.ui.setStatus("leak-guard", `leak-guard: setup ${i + 1}/${steps.length}…`);
+		ctx.ui.notify(`leak-guard: ${step.label}…`, "info");
 		const r = await tryExec(pi, step.cmd, step.args, 15 * 60_000);
 		if (!r || r.code !== 0) {
 			ctx.ui.notify(
-				`secret-redact: setup failed at "${step.label}".\n${r ? tail(r.stderr || r.stdout) : "command could not be started"}`,
+				`leak-guard: setup failed at "${step.label}".\n${r ? tail(r.stderr || r.stdout) : "command could not be started"}`,
 				"error",
 			);
-			ctx.ui.setStatus("secret-redact", undefined);
+			ctx.ui.setStatus("leak-guard", undefined);
 			return;
 		}
 	}
 
+	writeFileSync(
+		installMarkerPath(),
+		JSON.stringify({ package: pkg, installedAt: new Date().toISOString() }, null, 2),
+	);
+
 	engine.reset();
-	ctx.ui.notify("secret-redact: loading CredSweeper model…", "info");
+	ctx.ui.notify("leak-guard: loading CredSweeper model…", "info");
 	try {
 		await engine.scan("warmup = 1", "input.txt");
-		ctx.ui.notify(`secret-redact: CredSweeper ${engine.version ?? ""} is ready.`, "info");
+		ctx.ui.notify(`leak-guard: CredSweeper ${engine.version ?? ""} is ready.`, "info");
 	} catch (err) {
-		ctx.ui.notify(`secret-redact: CredSweeper installed but failed to start: ${(err as Error).message}`, "error");
+		ctx.ui.notify(`leak-guard: CredSweeper installed but failed to start: ${(err as Error).message}`, "error");
 	}
-	ctx.ui.setStatus("secret-redact", undefined);
+	ctx.ui.setStatus("leak-guard", undefined);
 }

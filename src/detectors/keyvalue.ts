@@ -48,9 +48,10 @@ export function detectKeyValues(text: string, minLength: number): Finding[] {
 		let value = quoted ?? m[7];
 		if (value === undefined) continue;
 
-		if (quoted === undefined && m.index !== undefined) {
-			// For line-oriented formats (YAML, .env, INI) an unquoted value runs to end of
-			// line, so "password: correct horse battery" is redacted as a whole.
+		if (quoted === undefined && m.index !== undefined && m[3] === ":") {
+			// For YAML-style "key: value" an unquoted value runs to end of line, so
+			// "password: correct horse battery" is redacted as a whole. Not applied to "=",
+			// where a space normally ends the value ("password=x key AKIA...").
 			const lineStart = text.lastIndexOf("\n", m.index) + 1;
 			const prefix = text.slice(lineStart, m.index);
 			if (LINE_KEY_PREFIX_RE.test(prefix)) {

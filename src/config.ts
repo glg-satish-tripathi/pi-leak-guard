@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -7,7 +7,7 @@ export type EngineChoice = "builtin" | "credsweeper" | "auto";
 export type MlThreshold = "lowest" | "low" | "medium" | "high" | "highest" | number;
 
 export interface RedactConfig {
-	/** Master switch. `/redact off` overrides this for the current session. */
+	/** Master switch. `/leak-guard off` overrides this for the current session. */
 	enabled: boolean;
 	/**
 	 * What to do when secrets are found:
@@ -40,6 +40,20 @@ export interface RedactConfig {
 		/** Glob-ish suffixes of file paths where entropy detection is skipped for read results. */
 		skipPaths: string[];
 	};
+	gitleaks: {
+		/** Run Gitleaks' default rule set (bundled, converted to JavaScript). */
+		enabled: boolean;
+		/** Gitleaks rule ids to skip, e.g. ["generic-api-key"]. */
+		disabledRules: string[];
+	};
+	decode: {
+		/** Decode base64 blobs and redact them when the decoded text contains a secret. */
+		base64: boolean;
+		/** Same for hex-encoded text. */
+		hex: boolean;
+		/** Shortest blob considered. */
+		minLength: number;
+	};
 	knownSecrets: {
 		/** Match values of secret-looking environment variables exactly. */
 		env: boolean;
@@ -49,14 +63,14 @@ export interface RedactConfig {
 	/** Detection engine. builtin always runs; credsweeper adds a second opinion. */
 	engine: EngineChoice;
 	credsweeper: {
-		/** Explicit python interpreter that has credsweeper installed. Default: managed venv from `/redact setup`. */
+		/** Explicit python interpreter that has credsweeper installed. Default: managed venv from `/leak-guard setup`. */
 		python?: string;
 		mlThreshold: MlThreshold;
 		/** Per-request timeout. */
 		timeoutMs: number;
 		/** Time allowed for the worker to load its ML model. */
 		startupTimeoutMs: number;
-		/** Pinned version installed by `/redact setup`. */
+		/** Pinned version installed by `/leak-guard setup`. */
 		version: string;
 	};
 	allowlist: {
@@ -93,6 +107,15 @@ export const DEFAULT_CONFIG: RedactConfig = {
 			".svg",
 		],
 	},
+	gitleaks: {
+		enabled: true,
+		disabledRules: [],
+	},
+	decode: {
+		base64: true,
+		hex: true,
+		minLength: 16,
+	},
 	knownSecrets: {
 		env: true,
 		dotenvFiles: [".env", ".env.local", ".env.development", ".env.production", ".env.test"],
@@ -110,11 +133,41 @@ export const DEFAULT_CONFIG: RedactConfig = {
 	},
 };
 
-export const CONFIG_FILE_NAME = "secret-redact.json";
+export const CONFIG_FILE_NAME = "leak-guard.json";
+/** Names used before the rename to pi-leak-guard; still read so existing setups keep working. */
+const LEGACY_CONFIG_FILE_NAME = "secret-redact.json";
+const LEGACY_DATA_DIR_NAME = "secret-redact";
 
 /** Directory owned by this extension under pi's agent dir (venv lives here). */
 export function extensionDataDir(): string {
-	return join(getAgentDir(), "secret-redact");
+	return join(getAgentDir(), "leak-guard");
+}
+
+/**
+ * Move ~/.pi/agent/secret-redact (old name) to ~/.pi/agent/leak-guard once, so an
+ * existing CredSweeper install keeps working. Returns a message when it moved something.
+ */
+export function migrateLegacyDataDir(): string | undefined {
+	const legacy = join(getAgentDir(), LEGACY_DATA_DIR_NAME);
+	const current = extensionDataDir();
+	if (!existsSync(legacy) || existsSync(current)) return undefined;
+	try {
+		renameSync(legacy, current);
+		return `moved ${legacy} to ${current}`;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Prefer the new file name; fall back to the legacy one if only that exists. */
+function pickConfigFile(dir: string, warnings: string[]): string {
+	const current = join(dir, CONFIG_FILE_NAME);
+	const legacy = join(dir, LEGACY_CONFIG_FILE_NAME);
+	if (!existsSync(current) && existsSync(legacy)) {
+		warnings.push(`Using legacy config ${legacy}; rename it to ${CONFIG_FILE_NAME}.`);
+		return legacy;
+	}
+	return current;
 }
 
 export function globalConfigPath(): string {
@@ -167,7 +220,7 @@ export function loadConfig(cwd: string, projectTrusted: boolean): LoadedConfig {
 	const sources: string[] = [];
 	let config = structuredClone(DEFAULT_CONFIG);
 
-	const globalPath = globalConfigPath();
+	const globalPath = pickConfigFile(getAgentDir(), warnings);
 	const globalRaw = readJson(globalPath, warnings);
 	if (globalRaw !== undefined) {
 		config = merge(config, globalRaw);
@@ -175,7 +228,7 @@ export function loadConfig(cwd: string, projectTrusted: boolean): LoadedConfig {
 	}
 
 	if (projectTrusted) {
-		const projectPath = projectConfigPath(cwd);
+		const projectPath = pickConfigFile(join(cwd, CONFIG_DIR_NAME), warnings);
 		const projectRaw = readJson(projectPath, warnings);
 		if (isPlainObject(projectRaw)) {
 			const safe = { ...projectRaw };

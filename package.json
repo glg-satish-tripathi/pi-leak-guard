@@ -1,5 +1,5 @@
 {
-  "name": "pi-secret-redact",
+  "name": "pi-leak-guard",
   "version": "0.1.0",
   "description": "Pi extension that detects and redacts credentials in pasted input and tool output before they reach the model.",
   "type": "module",
@@ -14,16 +14,23 @@
   "files": [
     "src",
     "python",
-    "secret-redact.example.json",
-    "README.md"
+    "leak-guard.example.json",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "assets",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "pi": {
+    "image": "https://raw.githubusercontent.com/glg-satish-tripathi/pi-leak-guard/main/assets/logo.svg",
     "extensions": [
       "./src/index.ts"
     ]
   },
   "scripts": {
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "sync:gitleaks": "uv run --python 3.12 --no-project python scripts/sync_gitleaks.py",
+    "validate:gitleaks": "node scripts/validate-gitleaks.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
@@ -32,5 +39,13 @@
     "@earendil-works/pi-coding-agent": "^1.5.2",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/glg-satish-tripathi/pi-leak-guard.git"
+  },
+  "homepage": "https://github.com/glg-satish-tripathi/pi-leak-guard#readme",
+  "bugs": {
+    "url": "https://github.com/glg-satish-tripathi/pi-leak-guard/issues"
   }
 }

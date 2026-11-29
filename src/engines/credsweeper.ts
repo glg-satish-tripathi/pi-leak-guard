@@ -38,6 +38,16 @@ export function managedVenvDir(): string {
 	return join(extensionDataDir(), "venv");
 }
 
+/** Written by /leak-guard setup only after CredSweeper imports successfully in the venv. */
+export function installMarkerPath(): string {
+	return join(managedVenvDir(), ".pi-leak-guard-installed.json");
+}
+
+/** The managed venv exists but setup did not finish (no marker). */
+export function isManagedInstallIncomplete(): boolean {
+	return existsSync(managedVenvDir()) && !existsSync(installMarkerPath());
+}
+
 export function managedPythonPath(): string {
 	return process.platform === "win32"
 		? join(managedVenvDir(), "Scripts", "python.exe")
@@ -73,7 +83,8 @@ export class CredSweeperEngine {
 		const explicit = this.getConfig().credsweeper.python;
 		if (explicit) return explicit;
 		const managed = managedPythonPath();
-		return existsSync(managed) ? managed : undefined;
+		// Only trust the managed venv once setup has verified the install.
+		return existsSync(managed) && existsSync(installMarkerPath()) ? managed : undefined;
 	}
 
 	isInstalled(): boolean {
@@ -85,7 +96,7 @@ export class CredSweeperEngine {
 		return this.isInstalled() && this.state !== "failed";
 	}
 
-	/** Allow another attempt after a failure (e.g. after `/redact setup`). */
+	/** Allow another attempt after a failure (e.g. after `/leak-guard setup`). */
 	reset(): void {
 		this.stop();
 		this.state = "stopped";
@@ -99,7 +110,13 @@ export class CredSweeperEngine {
 		const python = this.pythonPath();
 		if (!python) {
 			this.state = "not-installed";
-			return Promise.reject(new Error("CredSweeper is not installed. Run /redact setup."));
+			return Promise.reject(
+				new Error(
+					isManagedInstallIncomplete()
+						? "CredSweeper setup did not finish (environment exists but the package is missing). Run /leak-guard setup again."
+						: "CredSweeper is not installed. Run /leak-guard setup.",
+				),
+			);
 		}
 
 		const cfg = this.getConfig().credsweeper;

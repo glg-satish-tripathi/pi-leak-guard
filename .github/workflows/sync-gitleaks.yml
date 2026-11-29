@@ -1,0 +1,62 @@
+name: Sync Gitleaks rules
+
+# Weekly: regenerate the bundled Gitleaks rules and open a PR when they changed.
+# Repo setting required: Settings → Actions → General →
+#   "Allow GitHub Actions to create and approve pull requests".
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "gitleaks ref (master, a tag like v8.30.1, or 'latest' release)"
+        default: "master"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Regenerate rules
+        run: |
+          uv run --python 3.12 --no-project python scripts/sync_gitleaks.py \
+            --ref "${{ github.event.inputs.ref || 'master' }}" \
+            --summary "$RUNNER_TEMP/gitleaks-summary.md"
+
+      - name: Validate rules (compile, count, slow-regex check)
+        run: node scripts/validate-gitleaks.mjs
+
+      - name: Detect changes
+        id: diff
+        run: |
+          if git diff --quiet -- src/detectors/gitleaks-rules.generated.ts; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open pull request
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/sync-gitleaks
+          delete-branch: true
+          commit-message: "chore: sync Gitleaks rules"
+          title: "chore: sync Gitleaks rules"
+          body-path: ${{ runner.temp }}/gitleaks-summary.md
+          labels: dependencies
+          add-paths: src/detectors/gitleaks-rules.generated.ts

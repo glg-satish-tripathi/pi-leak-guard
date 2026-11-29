@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Long-running CredSweeper worker for the pi-secret-redact extension.
+Long-running CredSweeper worker for the pi-leak-guard extension.
 
 Protocol (JSON lines):
   stdout, first line:  {"ready": true, "version": "..."}  or  {"ready": false, "error": "..."}

@@ -1,195 +1,306 @@
-# pi-secret-redact
+<p align="center">
+  <img src="assets/logo.svg" width="120" alt="Pi Leak Guard logo">
+</p>
 
-A [pi](https://pi.dev) extension that stops credentials from reaching the model.
+<h1 align="center">Pi Leak Guard</h1>
 
-When you paste a JSON file, a `.env`, a stack trace or a `curl` command, or when the agent
-reads a config file or runs `env`, the extension finds the secrets and replaces them with
-placeholders such as `[REDACTED:password#1]` **before** anything is sent to the model.
+<p align="center">
+  <b>Stop secrets from reaching the model.</b><br>
+  Redacts API keys, passwords and tokens from your prompts and tool output.<br>
+  Runs locally, before anything is sent.
+</p>
 
-```
-you paste / tool output
-   → secret-redact scans it locally
-   → "password": "S3cr3t!"   becomes   "password": "[REDACTED:password#1]"
-   → only the redacted text is sent to the model
-```
-
-Nothing is sent anywhere by this extension. Detection runs locally, in memory.
-
-> **This reduces accidental leaks. It is not a guarantee.** Unusual or custom secret formats can
-> slip through. Keep using a secret manager and rotate anything that leaks.
+<p align="center">
+  <img src="https://img.shields.io/badge/pi-package-4f46e5" alt="pi package">
+  <img src="https://img.shields.io/badge/runs-100%25%20local-14b8a6" alt="runs locally">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
+</p>
 
 ---
 
-## Install
+## How it works
 
-```bash
-# from git
-pi install git:github.com/<you>/pi-secret-redact
-
-# or from a local checkout
-pi install ./secret-detection-extension-pi
-
-# project-only (writes to .pi/settings.json so the whole team gets it)
-pi install --local git:github.com/<you>/pi-secret-redact
+```
+ you paste a file  ─┐
+ agent runs a tool ─┼─►  🛡️ leak-guard (on your machine)  ─►  model
+                    │      "password": "S3cr3t!"
+                    │          becomes
+                    │      "password": "[REDACTED:password#1]"
 ```
 
-It works right after install. There is nothing else to set up. The footer shows
-`🔒 redact: builtin` when it is active.
+The model only ever sees placeholders. Your real values never leave your machine.
 
-To try it once without installing:
+## Quick start
+
+**1. Install**
 
 ```bash
-pi -e ./secret-detection-extension-pi/src/index.ts
+pi install git:github.com/glg-satish-tripathi/pi-leak-guard
 ```
 
-## What gets scanned
+**2. Start pi.** The footer shows `🔒 leak-guard: builtin`. You're protected now.
 
-| Where | When | Detectors |
-|---|---|---|
-| **Your input** | every message you type or paste | all, including CredSweeper if installed |
-| **Tool output** | `read`, `bash`, `grep`, MCP tools, … (all tools by default) | all, including CredSweeper if installed |
-| **Safety net** | the whole conversation, before every model request | fast built-in detectors only |
+**3. Try it**
 
-The safety net catches anything the first two layers missed, such as output of `!` shell
-commands or secrets that reappear without context later.
+```
+/leak-guard test password=hunter2pass key AKIAIOSFODNN7EXAMPLE
+```
 
-## How it detects secrets
+```
+Would redact 2 secrets (password, aws_access_key) [builtin]:
 
-Built-in detectors (pure TypeScript, no dependencies):
+password=[REDACTED:password#1] key [REDACTED:aws_access_key#2]
+```
 
-1. **Known local secrets:** exact matches of values from secret-looking environment
-   variables (`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, …) and project `.env` files. No false positives.
-2. **Known formats:** AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, Azure,
-   npm, PyPI, SendGrid, JWTs, private keys (PEM/OpenSSH/PGP), credentials in URLs,
-   `Authorization` headers and more.
-3. **Key/value context:** values assigned to keys like `password`, `api_key`, `client_secret`
-   or `token` in JSON, YAML, `.env`, INI, code, HTTP headers and CLI flags (`--password=…`).
-   It also catches prose such as "the password is hunter2".
-4. **High entropy:** long random-looking strings. Hex digests, UUIDs and lock files are skipped
-   to keep false positives down.
+**4. Optional: turn on the ML engine for better accuracy**
 
-Optional **CredSweeper** engine (Samsung, rules + ML model). See below.
+```
+/leak-guard setup
+```
 
-## Editing files that contain secrets
+- Confirm the prompt and wait for **"CredSweeper 1.19.6 is ready"**.
+- It needs [`uv`](https://docs.astral.sh/uv/) or Python 3.11+.
+- The footer then shows `🔒 leak-guard: builtin+credsweeper`.
 
-The model only sees placeholders, so the extension takes care of edits:
+**5. Check everything**
 
-- If the model calls `edit` or `write` with a placeholder, the **real value is restored** just
-  before the tool runs. Your file keeps the real secret, and the model never sees it.
-- Restoring into a file that **already contains** that secret happens automatically.
-  Writing a secret to a **new place** asks for your approval first.
-- Placeholders whose value is no longer known (after a restart, `/reload` or a fork) are
-  **blocked**, so a placeholder can never overwrite your real secret.
-- `bash` commands containing placeholders are **blocked** with an explanation. Real secrets are
-  never substituted into shell commands, where they could be sent somewhere.
+```
+/leak-guard status
+```
 
-The placeholder ↔ value map lives in memory only. It is never written to disk or added to the
-conversation.
+```
+leak-guard: ENABLED
+mode: redact   fail closed: true
+scanning: input=true tools=* context=true
+engine: builtin+credsweeper  [config: auto]
+credsweeper: installed (~/.pi/agent/leak-guard/venv/bin/python) v1.19.6 state=ready
+known local secrets: 1 from .env (1)
+placeholders this session: 3
+redacted: input=0 tool output=3 safety net=0   restored=0   blocked=0
+```
+
+> `state=stopped` is normal before the first scan. The engine starts the first time it's needed.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `/redact` or `/redact status` | Mode, engine, counters, config files in use |
-| `/redact off` / `/redact on` | Turn redaction off or on for this session |
-| `/redact test <text>` | Preview what would be redacted (or run with no text to test the editor contents) |
-| `/redact allow <value>` | Never redact this exact value in this session (false positive) |
-| `/redact setup` | Install the optional CredSweeper engine (asks first) |
-| `/redact reload` | Re-read config files and known local secrets |
+| `/leak-guard status` | Show mode, engine and counters |
+| `/leak-guard test <text>` | Preview what would be redacted (nothing is sent) |
+| `/leak-guard setup` | Install the optional CredSweeper engine |
+| `/leak-guard off` · `on` | Pause or resume for this session |
+| `/leak-guard allow <value>` | Stop flagging a false positive (this session) |
+| `/leak-guard reload` | Re-read config and local secrets |
 
-## Optional: CredSweeper engine
+---
 
-[CredSweeper](https://github.com/Samsung/CredSweeper) adds an ML model that is better at
-generic passwords and filters out fake or test values. It needs Python 3.11+.
+<details>
+<summary><b>🤔 Why Gitleaks + CredSweeper?</b></summary>
 
+No single scanner catches every secret: independent comparisons show different tools miss different leaks.
+So Leak Guard combines two tools with complementary strengths, and nothing ever leaves your machine.
+
+**[Gitleaks](https://github.com/gitleaks/gitleaks): for known token formats**
+- Among the largest open, actively maintained rule sets: 221 rules covering 129 providers, with new ones added regularly.
+- Its rules are plain data (TOML). We convert them to JavaScript and bundle them, so there's **no binary to install** and it works right after `pi install`.
+- Built-in keyword filters and allowlists keep false positives low.
+- MIT licensed. Updates arrive via a weekly sync PR.
+
+**[CredSweeper](https://github.com/Samsung/CredSweeper) (Samsung): for generic passwords and context**
+- A scanner with its own rules **plus a small ML classifier**. The rules find candidates, and the model scores each one so only likely-real secrets are kept. It's not a language model; it runs on your CPU in milliseconds.
+- This catches generic passwords like `db_pass = "Summer2024!"` and filters out fake or test values that plain rules would flag.
+- Runs **fully locally** and scans text **in memory** through its Python API.
+- MIT licensed, actively maintained, with a published training dataset.
+- Optional, because it needs Python. Leak Guard works without it.
+
+**Why not the alternatives?**
+
+| Tool | Why not the main engine |
+|---|---|
+| TruffleHog | Its key verification sends your secret to the provider to test it. That's the opposite of what we want |
+| detect-secrets | Fewer format rules than Gitleaks, and no ML |
+| secretlint | Native JavaScript, but a much smaller rule set |
+| GitGuardian, Nightfall | Cloud services: you'd send the secret away to check it |
+| A local LLM | Understands context, but too slow to run on every message and tool result |
+
+On top of both, Leak Guard adds what neither tool does for an AI agent:
+- exact matching against *your* env vars and `.env` values
+- base64/hex decoding
+- a safety net over the whole conversation before every request
+- restoring real values into edits, so files aren't corrupted
+</details>
+
+<details>
+<summary><b>🔍 What gets scanned</b></summary>
+
+| Where | When |
+|---|---|
+| Your input | Every message you type or paste |
+| Tool output | Every tool: `read`, `bash`, `grep`, MCP tools… |
+| Safety net | The whole conversation, before every model request |
+
+**Detectors** (built in, no dependencies):
+- **[Gitleaks](https://github.com/gitleaks/gitleaks) rules:** all 221 of its default rules, covering 129 providers, bundled and converted to JavaScript
+- 47 extra format rules of our own (AWS, GitHub, Slack, Stripe, OpenAI, Anthropic, JWTs, private keys, credentials in URLs…)
+- exact matches of your secret env vars and `.env` values
+- key names like `password`, `api_key` or `token` in JSON, YAML, `.env`, code and CLI flags
+- long random-looking strings
+- **base64 and hex decoding:** encoded blobs are decoded and scanned. If they hide a secret, the whole blob is redacted
+
+CredSweeper adds an ML model on top of these when installed.
+</details>
+
+<details>
+<summary><b>✏️ Editing files that contain secrets</b></summary>
+
+- When the model edits a file using a placeholder, the **real value is put back** just before the edit runs. Your file stays correct.
+- Writing a secret to a **new** file asks you first.
+- `bash` commands that contain placeholders are **blocked**, so secrets can't be sent out through shell commands.
+- After a restart, old placeholders can't be restored, so edits that use them are blocked rather than corrupting your file.
+</details>
+
+<details>
+<summary><b>🧠 CredSweeper engine</b></summary>
+
+- Installed into a private virtual environment: `~/.pi/agent/leak-guard/venv`. Nothing is installed globally.
+- Version is pinned (`credsweeper==1.19.6`). It's installed once per user and used by every project.
+- It runs as one local background process and scans text in memory.
+- If it fails, Leak Guard falls back to the built-in detectors and warns you.
+- Uninstall: `rm -rf ~/.pi/agent/leak-guard`
+
+**Using the ML model.** There's nothing to call: after setup it scores every candidate automatically.
+
+- Check it: `/leak-guard test db_pass = "Summer2024!"` ends with `[builtin+credsweeper]`.
+- Tune it in `~/.pi/agent/leak-guard.json`, then run `/leak-guard reload`:
+
+  ```json
+  { "credsweeper": { "mlThreshold": "low" } }
+  ```
+
+  | Value | Effect |
+  |---|---|
+  | `lowest` · `low` (default) | Catch more, with more false alarms |
+  | `medium` | CredSweeper's own default |
+  | `high` · `highest` | Fewer false alarms, more missed secrets |
+  | e.g. `0.8` | Exact probability cut-off |
+
+- Results are **combined**: anything the built-in detectors **or** CredSweeper flags is redacted. The model adds findings, but it doesn't remove built-in ones.
+- Run it on a file outside pi:
+
+  ```bash
+  ~/.pi/agent/leak-guard/venv/bin/python -m credsweeper --path config.json --ml_threshold low --save-json out.json
+  ```
+
+  Each result's `ml_probability` is the model's score.
+</details>
+
+<details>
+<summary><b>⚙️ Configuration</b></summary>
+
+Optional. Create `~/.pi/agent/leak-guard.json` (global) or `.pi/leak-guard.json` (project):
+
+```json
+{
+  "mode": "redact",
+  "engine": "auto",
+  "allowlist": { "values": [], "patterns": [] }
+}
 ```
-/redact setup
-```
-
-This command:
-
-- uses `uv` if available (it downloads Python 3.12 if needed), otherwise a Python 3.11+ on your PATH
-- creates a private environment in `~/.pi/agent/secret-redact/venv`
-- installs a pinned version (`credsweeper==1.19.6`)
-- asks for confirmation before doing anything
-
-After setup the footer shows `🔒 redact: builtin+credsweeper`. CredSweeper runs as one
-long-lived local process (its model loads once) and scans text in memory. Nothing is written
-to disk. If it fails or is missing, the extension falls back to the built-in detectors and tells you.
-
-To uninstall it, delete `~/.pi/agent/secret-redact/`.
-
-## Configuration
-
-Optional. Create `~/.pi/agent/secret-redact.json` (global) or `.pi/secret-redact.json` (project,
-only read when the project is trusted). Only the keys you set are changed. See
-[`secret-redact.example.json`](./secret-redact.example.json).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mode` | `"redact"` | `redact` = replace with placeholders, `block` = refuse to send, `warn` = ask each time |
-| `failClosed` | `true` | If a scan fails, refuse to send instead of sending unscanned text |
-| `scanInput` / `scanToolResults` / `scanContext` | `true` | Turn individual layers on or off |
+| `mode` | `redact` | `redact`, `block` (refuse to send) or `warn` (ask each time) |
+| `engine` | `auto` | `auto`, `builtin` or `credsweeper` |
+| `failClosed` | `true` | If a scan fails, don't send the text |
 | `tools` | `["*"]` | Which tools' output to scan |
-| `restoreInTools` | `["edit", "write"]` | Tools that get real values restored into their arguments |
-| `blockPlaceholdersInTools` | `["bash"]` | Tools that are blocked when their arguments contain placeholders |
-| `minSecretLength` | `6` | Ignore shorter values |
-| `entropy.enabled` / `minLength` / `threshold` | `true` / `24` / `4.0` | High-entropy detection |
-| `entropy.skipPaths` | lock files, `.min.js`, `.map`, … | Files read with `read` that skip entropy detection |
-| `knownSecrets.env` | `true` | Exact-match values of secret-looking env vars |
-| `knownSecrets.dotenvFiles` | `.env`, `.env.local`, … | Project dotenv files whose values are exact-matched |
-| `engine` | `"auto"` | `auto` = use CredSweeper if installed, `builtin`, or `credsweeper` |
-| `credsweeper.mlThreshold` | `"low"` | `lowest` … `highest`, or a number. Lower catches more |
-| `credsweeper.python` | managed venv | Use your own Python that has `credsweeper` installed |
-| `allowlist.values` / `allowlist.patterns` | `[]` | Values or regexes that are never redacted |
+| `credsweeper.mlThreshold` | `low` | `lowest`…`highest`. Lower catches more |
+| `gitleaks.enabled` | `true` | Use the bundled Gitleaks rules |
+| `gitleaks.disabledRules` | `[]` | Gitleaks rule ids to skip, e.g. `["generic-api-key"]` |
+| `decode.base64` / `decode.hex` | `true` | Decode and scan encoded blobs |
+| `allowlist` | empty | Values or regexes that are never redacted |
 
-A project config **cannot turn protection off** (`enabled`, `scanInput`, `scanToolResults`,
-`scanContext` and `failClosed` set to `false` are ignored there), so a cloned repository cannot
-silently disable it.
+Full list: [`leak-guard.example.json`](./leak-guard.example.json) and [`src/config.ts`](./src/config.ts).
+A project config can't turn protection off.
+</details>
 
-## Limitations
-
-- **Unknown formats:** a short custom password with no telling key name may not be detected.
-- **Encoded output:** secrets printed as base64, hex or split into pieces (e.g. `base64 .env`)
-  are not recognised unless they look random enough for the entropy check.
-- **Images and screenshots** are not scanned.
-- **Local session files:** the transcript in `~/.pi/agent/sessions` stores the redacted text you
-  sent, but tool arguments that had secrets restored into them can contain the real value
-  locally. The model still receives placeholders thanks to the safety net.
-- **After a restart** the placeholder map is gone. Old placeholders in a resumed session can no
-  longer be restored, so edits that use them are blocked rather than corrupting files.
-- **Performance:** with CredSweeper enabled, each message and tool result is scanned by the
-  worker (usually milliseconds to a few hundred ms). The per-request safety net uses only the
-  fast built-in detectors and caches results.
-
-## Project layout
-
-```
-src/
-  index.ts              hooks (input, tool_result, context, tool_call) + /redact command
-  config.ts             defaults and config loading
-  scanner.ts            combines detectors and the optional engine
-  redactor.ts           placeholder vault: redact / restore
-  setup.ts              /redact setup (managed CredSweeper venv)
-  detectors/
-    patterns.ts         known credential formats
-    keyvalue.ts         key-name context (JSON/YAML/env/code/flags/prose)
-    entropy.ts          high-entropy strings
-    known.ts            exact match against local env / .env values
-    common.ts           shared helpers
-  engines/
-    credsweeper.ts      long-lived Python worker client
-python/
-  credsweeper_worker.py JSON-lines worker that scans text in memory
-```
-
-## Development
+<details>
+<summary><b>🧪 Test it yourself</b></summary>
 
 ```bash
-npm install      # dev dependencies only (types, TypeScript)
-npm run check    # type-check
+bash scripts/make-playground.sh          # fake secrets in /tmp/redact-playground
+cd /tmp/redact-playground
+pi -e <path-to-repo>/src/index.ts
 ```
 
-## License
+Ask pi to *"read config.json"*. You should see `leak-guard: redacted 3 secrets…`.
 
-MIT
+To prove nothing leaked, log the exact model requests with pi's
+`examples/extensions/provider-payload.ts` (add it with a second `-e`), then run:
+
+```bash
+grep -F -f /tmp/redact-secrets.list .pi/provider-payload.log && echo "LEAK" || echo "clean"
+```
+</details>
+
+<details>
+<summary><b>🛠️ Troubleshooting</b></summary>
+
+| Symptom | Fix |
+|---|---|
+| `setup incomplete` in status | Run `/leak-guard setup` again |
+| `No module named 'credsweeper'` | Run `/leak-guard setup` again. It now checks that the import works |
+| No `🔒` in the footer | Check the extension loaded: `pi list`, then `/reload` |
+| Too many false positives | `/leak-guard allow <value>`, or add it to `allowlist` |
+</details>
+
+<details>
+<summary><b>⚠️ Limitations</b></summary>
+
+- It reduces accidental leaks. It is **not a guarantee**.
+- Custom formats with no telling key name can slip through.
+- Encoding is only decoded one level deep, and only for base64 and hex. Text inside images is not detected.
+- Your local session file can contain real values that were restored into edits. The model still sees only placeholders.
+</details>
+
+<details>
+<summary><b>🔄 Keeping Gitleaks rules up to date</b></summary>
+
+The Gitleaks rules are bundled, so the extension works offline and doesn't change behaviour silently.
+
+1. **Every Monday**, the [`Sync Gitleaks rules`](.github/workflows/sync-gitleaks.yml) workflow regenerates them and opens a PR when they changed. The PR lists added, removed and changed rules.
+2. **CI checks** every rule compiles in JavaScript and none is slow enough to freeze pi (`npm run validate:gitleaks`).
+3. **You review and merge**, then release:
+   - bump `version` in `package.json` and add a `CHANGELOG.md` entry
+   - users run `pi update --extensions`, and pi shows them the changelog
+
+Run it by hand any time:
+
+```bash
+npm run sync:gitleaks          # regenerate (needs uv)
+npm run validate:gitleaks      # check
+```
+
+One-time repo setting: *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*.
+</details>
+
+<details>
+<summary><b>📁 Project layout</b></summary>
+
+```
+src/index.ts            hooks + /leak-guard command
+src/scanner.ts          combines detectors and the engine
+src/redactor.ts         placeholders: redact / restore
+src/detectors/          gitleaks rules, patterns, key/value, entropy, decode, known secrets
+src/engines/            CredSweeper worker client
+python/                 CredSweeper worker (in-memory scanning)
+scripts/                test playground, Gitleaks rule sync
+```
+
+Dev: `npm install && npm run check`
+
+Gitleaks is MIT licensed, see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+</details>
+
+---
+
+<p align="center"><sub><a href="./LICENSE">MIT</a> · Built for <a href="https://pi.dev">pi</a></sub></p>

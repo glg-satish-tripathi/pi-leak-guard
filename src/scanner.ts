@@ -1,5 +1,7 @@
 import type { RedactConfig } from "./config.ts";
+import { detectEncoded } from "./detectors/decode.ts";
 import { detectHighEntropy } from "./detectors/entropy.ts";
+import { detectGitleaks } from "./detectors/gitleaks.ts";
 import { detectKeyValues } from "./detectors/keyvalue.ts";
 import type { KnownSecrets } from "./detectors/known.ts";
 import { detectPatterns } from "./detectors/patterns.ts";
@@ -38,7 +40,7 @@ export function guessFileName(text: string, hint?: string): string {
 }
 
 export class Scanner {
-	/** Values the user allowed with `/redact allow` during this session. */
+	/** Values the user allowed with `/leak-guard allow` during this session. */
 	readonly sessionAllow = new Set<string>();
 	private compiledPatterns?: { source: string[]; res: RegExp[] };
 
@@ -57,7 +59,7 @@ export class Scanner {
 			try {
 				res.push(new RegExp(p));
 			} catch {
-				// invalid pattern: ignored (reported by /redact status)
+				// invalid pattern: ignored (reported by /leak-guard status)
 			}
 		}
 		this.compiledPatterns = { source: src, res };
@@ -70,9 +72,18 @@ export class Scanner {
 		return this.allowPatterns(cfg).some((re) => re.test(value));
 	}
 
-	/** Fast, synchronous, built-in detectors only. */
-	builtinFindings(text: string, opts: Pick<ScanOptions, "entropy">): Finding[] {
-		const cfg = this.getConfig();
+	private disabledGitleaks?: { source: string[]; set: Set<string> };
+
+	private gitleaksDisabled(cfg: RedactConfig): Set<string> {
+		const src = cfg.gitleaks.disabledRules;
+		if (!this.disabledGitleaks || this.disabledGitleaks.source !== src) {
+			this.disabledGitleaks = { source: src, set: new Set(src) };
+		}
+		return this.disabledGitleaks.set;
+	}
+
+	/** Detectors that need no decoding step (also used on decoded base64/hex text). */
+	private coreFindings(text: string, cfg: RedactConfig): Finding[] {
 		const min = cfg.minSecretLength;
 		const findings: Finding[] = [
 			...this.vault.findingsIn(text),
@@ -80,8 +91,23 @@ export class Scanner {
 			...detectPatterns(text, min),
 			...detectKeyValues(text, min),
 		];
+		if (cfg.gitleaks.enabled) findings.push(...detectGitleaks(text, this.gitleaksDisabled(cfg)));
+		return findings;
+	}
+
+	/** Fast, synchronous, built-in detectors only. */
+	builtinFindings(text: string, opts: Pick<ScanOptions, "entropy">): Finding[] {
+		const cfg = this.getConfig();
+		const findings = this.coreFindings(text, cfg);
 		if (opts.entropy && cfg.entropy.enabled) {
 			findings.push(...detectHighEntropy(text, { minLength: cfg.entropy.minLength, threshold: cfg.entropy.threshold }));
+		}
+		if (cfg.decode.base64 || cfg.decode.hex) {
+			findings.push(
+				...detectEncoded(text, cfg.decode, (decoded) =>
+					this.coreFindings(decoded, cfg).filter((f) => !this.isAllowed(f.value, cfg)),
+				),
+			);
 		}
 		return findings.filter((f) => !this.isAllowed(f.value, cfg));
 	}

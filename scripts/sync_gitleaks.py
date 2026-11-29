@@ -143,7 +143,20 @@ def convert(regex: str):
         s = s.replace(k, v)
     s = re.sub(r"(?<!\\)\\z", "$", s)
     s = scope_inline_flags(s)
+    s = collapse_duplicate_prefix(s)
     return s, "".join(sorted(flags))
+
+
+# Some generated Gitleaks rules start with the same lazy prefix twice, e.g.
+#   [\w.-]{0,50}?(?i:[\w.-]{0,50}?(?:meraki)...
+# RE2 handles that in linear time; JavaScript backtracks ~50x50 times per position,
+# which made cisco-meraki-api-key take >300 ms on an 8 kB line. The outer copy is
+# redundant (it only widens where the match may start), so drop it.
+DUP_PREFIX_RE = re.compile(r"^(\[\\w\.-\]\{0,\d+\}\?)(\(\?-?[ims]+:)\1")
+
+
+def collapse_duplicate_prefix(s: str) -> str:
+    return DUP_PREFIX_RE.sub(lambda m: m.group(2) + m.group(1), s, count=1)
 
 
 def convert_allowlist(al: dict):

@@ -43,9 +43,18 @@ export function installMarkerPath(): string {
 	return join(managedVenvDir(), ".pi-leak-guard-installed.json");
 }
 
+/** Marker written by versions released as pi-secret-redact (before the rename). */
+export function legacyInstallMarkerPath(): string {
+	return join(managedVenvDir(), ".pi-secret-redact-installed.json");
+}
+
+export function hasInstallMarker(): boolean {
+	return existsSync(installMarkerPath()) || existsSync(legacyInstallMarkerPath());
+}
+
 /** The managed venv exists but setup did not finish (no marker). */
 export function isManagedInstallIncomplete(): boolean {
-	return existsSync(managedVenvDir()) && !existsSync(installMarkerPath());
+	return existsSync(managedVenvDir()) && !hasInstallMarker();
 }
 
 export function managedPythonPath(): string {
@@ -84,7 +93,7 @@ export class CredSweeperEngine {
 		if (explicit) return explicit;
 		const managed = managedPythonPath();
 		// Only trust the managed venv once setup has verified the install.
-		return existsSync(managed) && existsSync(installMarkerPath()) ? managed : undefined;
+		return existsSync(managed) && hasInstallMarker() ? managed : undefined;
 	}
 
 	isInstalled(): boolean {

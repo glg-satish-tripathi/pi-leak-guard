@@ -31,6 +31,21 @@ import { runSetup } from "./setup.ts";
 
 const STATUS_KEY = "leak-guard";
 
+/** Process-wide registry so two loaded copies (e.g. installed package + `pi -e`) can warn. */
+const INSTANCES_KEY = Symbol.for("pi-leak-guard.instances");
+function instances(): Map<symbol, string> {
+	const g = globalThis as typeof globalThis & { [INSTANCES_KEY]?: Map<symbol, string> };
+	g[INSTANCES_KEY] ??= new Map();
+	return g[INSTANCES_KEY];
+}
+function modulePath(): string {
+	try {
+		return new URL(import.meta.url).pathname;
+	} catch {
+		return "unknown";
+	}
+}
+
 /** Message fields that never carry user-visible text (ids, signatures, image data, ...). */
 const SKIP_KEYS = new Set([
 	"role",
@@ -188,7 +203,19 @@ export default function leakGuard(pi: ExtensionAPI) {
 
 	// ---------------------------------------------------------------- session
 
+	const instanceId = Symbol("pi-leak-guard");
+
 	pi.on("session_start", async (_event, ctx) => {
+		instances().set(instanceId, modulePath());
+		const loadedFrom = [...new Set(instances().values())];
+		if (instances().size > 1 && ctx.hasUI) {
+			ctx.ui.notify(
+				`leak-guard is loaded ${instances().size} times, so commands become /leak-guard:1, /leak-guard:2 … and every message is scanned twice.\n` +
+					`Loaded from:\n${loadedFrom.map((p) => `  ${p}`).join("\n")}\n` +
+					"Keep one: remove the `-e` flag, or run `pi remove` for the installed package.",
+				"warning",
+			);
+		}
 		const migrated = migrateLegacyDataDir();
 		if (migrated && ctx.hasUI) ctx.ui.notify(`leak-guard: ${migrated}`, "info");
 		reload(ctx);
@@ -210,6 +237,7 @@ export default function leakGuard(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
+		instances().delete(instanceId);
 		engine.stop();
 		vault.clear();
 		contextCache.clear();
@@ -531,10 +559,11 @@ export default function leakGuard(pi: ExtensionAPI) {
 			return items.length ? items : null;
 		},
 		handler: async (args, ctx) => {
+			// pi passes everything after "/leak-guard " (possibly ""). No subcommand means status.
 			const trimmed = (args ?? "").trim();
-			const [sub = "status", ...restParts] = trimmed.split(/\s+/);
-			const rest = trimmed.slice(sub.length).trim();
-			void restParts;
+			const firstSpace = trimmed.search(/\s/);
+			const sub = (firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace)).toLowerCase() || "status";
+			const rest = firstSpace === -1 ? "" : trimmed.slice(firstSpace).trim();
 
 			switch (sub) {
 				case "on":
@@ -548,9 +577,16 @@ export default function leakGuard(pi: ExtensionAPI) {
 					break;
 
 				case "test": {
-					const text = rest || ctx.ui.getEditorText();
+					// Only the text after "test" is scanned. (Test is not a mode: the next message is a normal prompt.)
+					const text = rest;
 					if (!text) {
-						ctx.ui.notify("Usage: /leak-guard test <text>  (or type text in the editor and run /leak-guard test)", "info");
+						ctx.ui.notify(
+							"Usage: /leak-guard test <text>\n" +
+								"Put the text on the same line, e.g.\n" +
+								"  /leak-guard test password: Summer2024!\n" +
+								"Nothing is sent to the model.",
+							"info",
+						);
 						break;
 					}
 					// Preview with a throwaway vault so test values do not affect the session.
@@ -560,7 +596,7 @@ export default function leakGuard(pi: ExtensionAPI) {
 					ctx.ui.notify(
 						r.count
 							? `Would redact ${summary(r.count, r.types)}${r.engineUsed ? " [builtin+credsweeper]" : " [builtin]"}:\n\n${r.text}`
-							: `Nothing would be redacted${r.engineUsed ? " [builtin+credsweeper]" : " [builtin]"}.`,
+							: `Nothing would be redacted${r.engineUsed ? " [builtin+credsweeper]" : " [builtin]"} in: ${JSON.stringify(text.length > 120 ? `${text.slice(0, 120)}…` : text)}`,
 						"info",
 					);
 					break;

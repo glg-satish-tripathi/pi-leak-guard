@@ -4,6 +4,7 @@ import { extensionDataDir, type RedactConfig } from "./config.ts";
 import {
 	type CredSweeperEngine,
 	installMarkerPath,
+	legacyInstallMarkerPath,
 	managedPythonPath,
 	managedVenvDir,
 } from "./engines/credsweeper.ts";
@@ -105,6 +106,7 @@ export async function runSetup(
 	engine.stop();
 	// Remove any old marker so a failed run is never mistaken for a working install.
 	rmSync(installMarkerPath(), { force: true });
+	rmSync(legacyInstallMarkerPath(), { force: true });
 
 	// Final step: prove the package imports in the venv before marking it installed.
 	steps.push({

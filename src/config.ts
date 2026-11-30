@@ -22,6 +22,8 @@ export interface RedactConfig {
 	scanToolResults: boolean;
 	/** Final safety net: scan the full conversation before every model request (built-in detectors only). */
 	scanContext: boolean;
+	/** Show a notice when the safety net hides something in conversation history (off: silent, see /leak-guard status). */
+	notifySafetyNet: boolean;
 	/** Tool names whose results are scanned. "*" means every tool. */
 	tools: string[];
 	/** Tools that get real values restored into their arguments when the model uses placeholders. */
@@ -87,6 +89,7 @@ export const DEFAULT_CONFIG: RedactConfig = {
 	scanInput: true,
 	scanToolResults: true,
 	scanContext: true,
+	notifySafetyNet: false,
 	tools: ["*"],
 	restoreInTools: ["edit", "write"],
 	blockPlaceholdersInTools: ["bash"],

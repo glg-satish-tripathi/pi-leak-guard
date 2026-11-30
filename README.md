@@ -137,7 +137,7 @@ On top of both, Leak Guard adds what neither tool does for an AI agent:
 |---|---|
 | Your input | Every message you type or paste |
 | Tool output | Every tool: `read`, `bash`, `grep`, MCP tools… |
-| Safety net | The whole conversation, before every model request |
+| Safety net | The whole conversation, before every model request. **Silent**: counts appear in `/leak-guard status` |
 
 **Detectors** (built in, no dependencies):
 - **[Gitleaks](https://github.com/gitleaks/gitleaks) rules:** all 221 of its default rules, covering 129 providers, bundled and converted to JavaScript
@@ -213,6 +213,7 @@ Optional. Create `~/.pi/agent/leak-guard.json` (global) or `.pi/leak-guard.json`
 | `engine` | `auto` | `auto`, `builtin` or `credsweeper` |
 | `failClosed` | `true` | If a scan fails, don't send the text |
 | `tools` | `["*"]` | Which tools' output to scan |
+| `notifySafetyNet` | `false` | Also show a notice when the safety net hides something in history |
 | `credsweeper.mlThreshold` | `low` | `lowest`…`highest`. Lower catches more |
 | `gitleaks.enabled` | `true` | Use the bundled Gitleaks rules |
 | `gitleaks.disabledRules` | `[]` | Gitleaks rule ids to skip, e.g. `["generic-api-key"]` |

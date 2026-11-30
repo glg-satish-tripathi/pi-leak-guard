@@ -178,7 +178,8 @@ export default function leakGuard(pi: ExtensionAPI) {
 			ctx.ui.setStatus(STATUS_KEY, "🔓 leak-guard: OFF");
 			return;
 		}
-		const total = stats.input + stats.toolResults + stats.context;
+		// Current message + tool output only; silent safety-net hits are in /leak-guard status.
+		const total = stats.input + stats.toolResults;
 		ctx.ui.setStatus(STATUS_KEY, `🔒 leak-guard: ${engineLabel()}${total ? ` · ${total}` : ""}`);
 	};
 
@@ -470,7 +471,8 @@ export default function leakGuard(pi: ExtensionAPI) {
 		}
 		if (freshValues.size > 0) {
 			stats.context += freshValues.size;
-			if (ctx.hasUI) {
+			// Silent by default: notices are for the current message and tool output only.
+			if (ctx.hasUI && config.notifySafetyNet) {
 				ctx.ui.notify(
 					`leak-guard: safety net hid ${summary(freshValues.size, freshTypes)} found in the conversation history ` +
 						"(e.g. from before Leak Guard was active). The model only sees placeholders. Shown once per session.",

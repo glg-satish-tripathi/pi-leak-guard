@@ -20,6 +20,16 @@ const LINE_KEY_PREFIX_RE = /^[ \t]*(?:export[ \t]+|set[ \t]+|-[ \t]+)?["']?$/;
 const TYPE_ANNOTATION_RE =
 	/^(string|str|number|int|integer|float|bool|boolean|object|any|unknown|bytes|optional|list|dict|map|array|required|secretstr|secretbytes|text|varchar|char|password|uuid|null)$/i;
 
+/** Ordinary words that show up as values in schemas, docs and configs, not secrets. */
+const COMMON_VALUE_RE =
+	/^(bearer|basic|digest|oauth2?|jwt|header|cookie|query|session|enabled|disabled|hidden|omitted|provided|sensitive|encrypted|plaintext|secure|insecure|invalid|missing|unset|notset|allowed|denied|granted|revoked|expired|generated|random|auto|manual|local|remote|inherit|inherited|env|environment|vault|keychain|prompt|interactive)$/i;
+
+/** Unquoted code identifiers such as `auth: authHeader`, `password: hashed_pw`, `token: $token`. */
+function isCodeIdentifier(value: string): boolean {
+	if (!/^[A-Za-z_$][A-Za-z_$]*$/.test(value)) return false; // digits or symbols: could be a real secret
+	return /[a-z][A-Z]/.test(value) || /[_$]/.test(value);
+}
+
 function normalizeKey(s: string): string {
 	return s.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -28,9 +38,11 @@ function stripTrailingPunctuation(v: string): string {
 	return v.replace(/[.,;:!?)\]}]+$/, "");
 }
 
-function isNoise(key: string, value: string, minLength: number): boolean {
+function isNoise(key: string, value: string, minLength: number, quoted = true): boolean {
 	if (isUnlikelySecretValue(value, minLength)) return true;
 	if (TYPE_ANNOTATION_RE.test(value)) return true;
+	if (COMMON_VALUE_RE.test(value)) return true;
+	if (!quoted && isCodeIdentifier(value)) return true;
 	if (value.startsWith("-")) return true;
 	// "token: token", "apiKey: apiKey"
 	const nk = normalizeKey(key.split(".").pop() ?? key);
@@ -64,7 +76,7 @@ export function detectKeyValues(text: string, minLength: number): Finding[] {
 			}
 		}
 
-		if (isNoise(key, value, minLength)) continue;
+		if (isNoise(key, value, minLength, quoted !== undefined)) continue;
 		findings.push({ value, type: typeFromKey(key), source: "keyvalue", confidence: quoted ? 0.8 : 0.7 });
 	}
 
@@ -72,7 +84,7 @@ export function detectKeyValues(text: string, minLength: number): Finding[] {
 		const key = m[1];
 		if (!isSensitiveKey(key)) continue;
 		const value = m[2] ?? m[3] ?? m[4];
-		if (!value || isNoise(key, value, minLength)) continue;
+		if (!value || isNoise(key, value, minLength, m[4] === undefined)) continue;
 		findings.push({ value, type: typeFromKey(key), source: "keyvalue", confidence: 0.75 });
 	}
 

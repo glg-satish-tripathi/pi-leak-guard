@@ -30,6 +30,8 @@ import { Scanner, type ScanOutcome } from "./scanner.ts";
 import { runSetup } from "./setup.ts";
 
 const STATUS_KEY = "leak-guard";
+/** Session entry (never sent to the model) remembering which history strings were already reported. */
+const REPORTED_ENTRY = "leak-guard-reported";
 
 /** Process-wide registry so two loaded copies (e.g. installed package + `pi -e`) can warn. */
 const INSTANCES_KEY = Symbol.for("pi-leak-guard.instances");
@@ -220,7 +222,14 @@ export default function leakGuard(pi: ExtensionAPI) {
 		if (migrated && ctx.hasUI) ctx.ui.notify(`leak-guard: ${migrated}`, "info");
 		reload(ctx);
 		try {
-			vault.seedCounter(maxPlaceholderNumber(JSON.stringify(ctx.sessionManager.getEntries())));
+			const entries = ctx.sessionManager.getEntries();
+			vault.seedCounter(maxPlaceholderNumber(JSON.stringify(entries)));
+			// Restore "already reported" so the safety-net notice is shown once per session, not per restart.
+			for (const entry of entries as Array<{ type?: string; customType?: string; data?: { hashes?: unknown } }>) {
+				if (entry.type === "custom" && entry.customType === REPORTED_ENTRY && Array.isArray(entry.data?.hashes)) {
+					for (const h of entry.data.hashes) if (typeof h === "string") reportedHashes.add(h);
+				}
+			}
 		} catch {
 			// best effort
 		}
@@ -416,8 +425,9 @@ export default function leakGuard(pi: ExtensionAPI) {
 		if (reportedHashes.size > 20_000) reportedHashes.clear();
 
 		let changed = false;
-		let fresh = 0;
+		const freshValues = new Set<string>();
 		const freshTypes: string[] = [];
+		const newlyReported: string[] = [];
 		const generation = `${vault.size}:${known.size}`;
 
 		mapStrings(event.messages, (s) => {
@@ -442,17 +452,30 @@ export default function leakGuard(pi: ExtensionAPI) {
 			changed = true;
 			if (!reportedHashes.has(hash)) {
 				reportedHashes.add(hash);
-				fresh += r.count;
+				newlyReported.push(hash);
+				for (const v of r.values) freshValues.add(v);
 				freshTypes.push(...r.types);
 			}
 			return r.text;
 		});
 
 		if (!changed) return;
-		if (fresh > 0) {
-			stats.context += fresh;
+		if (newlyReported.length > 0) {
+			// Persist so the same history is not re-announced after a restart (not sent to the model).
+			try {
+				pi.appendEntry(REPORTED_ENTRY, { hashes: newlyReported });
+			} catch {
+				// best effort
+			}
+		}
+		if (freshValues.size > 0) {
+			stats.context += freshValues.size;
 			if (ctx.hasUI) {
-				ctx.ui.notify(`leak-guard: safety net redacted ${summary(fresh, freshTypes)} from the conversation.`, "warning");
+				ctx.ui.notify(
+					`leak-guard: safety net hid ${summary(freshValues.size, freshTypes)} found in the conversation history ` +
+						"(e.g. from before Leak Guard was active). The model only sees placeholders. Shown once per session.",
+					"warning",
+				);
 			}
 			updateStatus(ctx);
 		}

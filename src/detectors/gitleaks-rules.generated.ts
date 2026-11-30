@@ -7,7 +7,7 @@ import type { GitleaksAllowlist, GitleaksMeta, GitleaksRule } from "./gitleaks-t
 
 export const GITLEAKS_META: GitleaksMeta = {
   "repo": "https://github.com/gitleaks/gitleaks",
-  "ref": "5f6ec56cfa6f8c67648d863582c7ae2f206d5c1c",
+  "ref": "master",
   "commit": "5f6ec56cfa6f8c67648d863582c7ae2f206d5c1c",
   "minVersion": "v8.25.0",
   "ruleCount": 221,

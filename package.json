@@ -1,6 +1,6 @@
 {
   "name": "pi-leak-guard",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Pi extension that detects and redacts credentials in pasted input and tool output before they reach the model.",
   "type": "module",
   "license": "MIT",
@@ -22,7 +22,7 @@
     "LICENSE"
   ],
   "pi": {
-    "image": "https://raw.githubusercontent.com/glg-satish-tripathi/pi-leak-guard/main/assets/logo.svg",
+    "image": "https://raw.githubusercontent.com/glg-satish-tripathi/pi-leak-guard/main/assets/social-preview.png",
     "extensions": [
       "./src/index.ts"
     ]

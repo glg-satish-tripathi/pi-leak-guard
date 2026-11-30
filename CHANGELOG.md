@@ -3,6 +3,11 @@
 Pi shows entries newer than the installed version under "Extension Updates" after `pi update`.
 Bump `version` in `package.json` together with a new heading here.
 
+## [0.1.2]
+
+- New: social preview banner (`assets/social-preview.png`, 1280×640, with its SVG source).
+- The pi package gallery image (`pi.image`) now uses the banner instead of the square logo.
+
 ## [0.1.1]
 
 - Fixed: CredSweeper was not used after the rename (old install marker name). Both names are accepted now.

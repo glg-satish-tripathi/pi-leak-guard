@@ -3,6 +3,14 @@
 Pi shows entries newer than the installed version under "Extension Updates" after `pi update`.
 Bump `version` in `package.json` together with a new heading here.
 
+## [Unreleased]
+
+- Fixed false positives: prose like `secret-redact: message …` or `password: correct horse` in comments was
+  treated as a credential. Unquoted single plain words after a key are no longer flagged (quoted values,
+  values with digits or symbols, and passphrases on their own `key: value` line still are).
+- Fixed: redacted values were also replaced inside longer words (e.g. a flagged word inside `…ly`).
+  Replacement now only matches whole tokens.
+
 ## [0.1.2]
 
 - New: social preview banner (`assets/social-preview.png`, 1280×640, with its SVG source).

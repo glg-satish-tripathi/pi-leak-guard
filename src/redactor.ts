@@ -72,14 +72,24 @@ export class Vault {
 			if (!prev || f.confidence > prev.confidence) best.set(f.value, f);
 		}
 
+		// Only replace whole tokens: a value that starts/ends with a word character must not be
+		// glued to another word character (so "correct" never turns "correctly" into a placeholder).
+		const isWord = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_]/.test(c);
 		const spans: Span[] = [];
 		for (const f of best.values()) {
 			let from = 0;
 			while (from <= text.length) {
 				const idx = text.indexOf(f.value, from);
 				if (idx === -1) break;
-				spans.push({ start: idx, end: idx + f.value.length, finding: f });
-				from = idx + f.value.length;
+				const end = idx + f.value.length;
+				const okStart = !isWord(f.value[0]) || !isWord(text[idx - 1]);
+				const okEnd = !isWord(f.value[f.value.length - 1]) || !isWord(text[end]);
+				if (okStart && okEnd) {
+					spans.push({ start: idx, end, finding: f });
+					from = end;
+				} else {
+					from = idx + 1;
+				}
 			}
 		}
 		if (spans.length === 0) return { text, count: 0, types: [], values: [] };

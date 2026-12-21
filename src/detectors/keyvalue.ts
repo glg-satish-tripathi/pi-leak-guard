@@ -43,6 +43,10 @@ function isNoise(key: string, value: string, minLength: number, quoted = true): 
 	if (TYPE_ANNOTATION_RE.test(value)) return true;
 	if (COMMON_VALUE_RE.test(value)) return true;
 	if (!quoted && isCodeIdentifier(value)) return true;
+	// An unquoted single plain word ("secret-redact: message", "password: correct horse")
+	// is almost always prose, not a credential. Quoted values and values with digits,
+	// symbols or spaces (passphrases on a "key: value" line) are still flagged.
+	if (!quoted && /^[A-Za-z]+$/.test(value)) return true;
 	if (value.startsWith("-")) return true;
 	// "token: token", "apiKey: apiKey"
 	const nk = normalizeKey(key.split(".").pop() ?? key);

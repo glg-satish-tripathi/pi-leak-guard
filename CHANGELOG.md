@@ -3,7 +3,7 @@
 Pi shows entries newer than the installed version under "Extension Updates" after `pi update`.
 Bump `version` in `package.json` together with a new heading here.
 
-## [Unreleased]
+## [0.1.3]
 
 - Fixed false positives: prose like `secret-redact: message …` or `password: correct horse` in comments was
   treated as a credential. Unquoted single plain words after a key are no longer flagged (quoted values,

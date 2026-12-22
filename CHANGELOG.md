@@ -3,6 +3,15 @@
 Pi shows entries newer than the installed version under "Extension Updates" after `pi update`.
 Bump `version` in `package.json` together with a new heading here.
 
+## [0.1.5]
+
+- Fixed false positives in the random-string check for `NAME=value` tokens (env lines, URL query strings):
+  only the value is scored now. Git SHAs such as `COMMIT_SHA=<sha>` and config lines such as
+  `NGINX_…_TIMEOUT=295s` are no longer redacted.
+- When a value *is* random, only the value is hidden: the model sees `API_TOKEN=[REDACTED:…]` instead of a
+  placeholder for the whole line.
+- URL tracking parameters (`gclid`, `fbclid`, `msclkid`, `utm_*`, `_ga`, …) are no longer redacted.
+
 ## [0.1.4]
 
 Fewer false positives on AWS and infrastructure code (checked against the AWS documentation):

@@ -220,8 +220,10 @@ export class CredSweeperEngine {
 			return;
 		}
 		const findings: Finding[] = [];
+		const ignored = new Set((this.getConfig().credsweeper.ignoreRules ?? []).map(ruleToType));
 		for (const f of msg.findings ?? []) {
 			if (!f.value || isUnlikelySecretValue(f.value, 4)) continue;
+			if (ignored.has(ruleToType(f.rule))) continue;
 			findings.push({
 				value: f.value,
 				type: ruleToType(f.rule),

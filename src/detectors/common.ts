@@ -13,7 +13,7 @@ const SENSITIVE_KEY_RE =
 
 /** Key names that contain a sensitive word but normally hold non-secret metadata. */
 const NON_SECRET_KEY_RE =
-	/(^author(s|ed|ship|[_.-]?(name|email|id|url))?$|authority|oauth[_.-]?(url|uri|endpoint)|token[_.-]?(type|url|uri|endpoint|count|limit|length|expir\w*|ttl)|max[_.-]?tokens?|tokens?[_.-]?(max|used|usage|total)|tokeniz|auth[_.-]?(url|uri|type|method|mode|provider|domain|endpoint|enabled|required|header[_.-]?name|strategy|scheme)|password[_.-]?(policy|length|min|max|hint|reset|field|label|rules?|strength|changed\w*|expir\w*)|(secret|key|token|password|credential)s?[_.-]?(name|ref|arn|id|path|file|dir|type|size|length|version|source|provider|store|manager|location)$|^(public|pub)[_.-]?key|key[_.-]?(id|name|path|file)$|(_|-|\.|^)(file|path|dir|env|prompt)$)/i;
+	/(^author(s|ed|ship|[_.-]?(name|email|id|url))?$|authority|oauth[_.-]?(url|uri|endpoint)|token[_.-]?(type|url|uri|endpoint|count|limit|length|expir\w*|ttl)|max[_.-]?tokens?|tokens?[_.-]?(max|used|usage|total)|tokeniz|auth(?:orization|entication|orizer)?[_.-]?(url|uri|type|method|mode|provider|domain|endpoint|enabled|required|header[_.-]?name|strategy|scheme|scopes?|flows?|id|arn|name|source)|^authorizer|cookies?[_.-]?(behaviou?r|config|names?|forward\w*|whitelist|policy|path|domain|secure|same[_.-]?site|max[_.-]?age|ttl)|credentials?[_.-]?(process|source|provider|type|chain)|password[_.-]?(policy|length|min|max|hint|reset|field|label|rules?|strength|changed\w*|expir\w*)|(secret|key|token|password|credential)s?[_.-]?(name|ref|arn|id|path|file|dir|type|size|length|version|source|provider|store|manager|location)$|^(public|pub)[_.-]?key|key[_.-]?(id|name|path|file)$|(_|-|\.|^)(file|path|dir|env|prompt)$)/i;
 
 export function isSensitiveKey(key: string): boolean {
 	return SENSITIVE_KEY_RE.test(key) && !NON_SECRET_KEY_RE.test(key);
@@ -59,6 +59,74 @@ export function isUnlikelySecretValue(value: string, minLength: number): boolean
 	if (/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*\(/.test(v)) return true;
 	if (/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*){1,}$/.test(v) && !/\d/.test(v)) return true;
 	return false;
+}
+
+/**
+ * Splits camelCase / acronym / digit runs: "ELBSecurityPolicy-TLS13-1-2" ->
+ * ELB Security Policy TLS 13 1 2.
+ */
+const PIECE_RE = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+/g;
+
+/** Vowel-less abbreviations common in infrastructure names (AWSEC2SqlHa..., VpnService). */
+const TECH_ABBREVIATION_RE =
+	/^(sql|vpn|ssm|kms|rds|dns|https?|tcp|udp|xml|ssh|ssl|tls|cdn|sns|sqs|ses|ecr|ecs|eks|acm|cli|grpc|jwt|ldap|smtp|ftp|nfs|pdf|png|jpg|svg|wss?|db|pg|js|ts|md|txt|cfn|cdk|sts|pkcs|rsa|ecdsa|gpg|pgp|mfa|sms|crm|cpu|gpu|vm|tf|gcp|gke|ml|nlb|alb|elb|hvm|gp|cw|xlsx?|csv|cfg|ctl|mgmt|svc|srv|src|dst|msg|pkg|lb|tg|sg|az|rg|kv|vnet|nsg)$/i;
+
+/**
+ * True for human-made names built from words, acronyms and short numbers, e.g.
+ * ELBSecurityPolicy-TLS13-1-2-Res-2021-06, AmazonEC2ContainerRegistryReadOnly,
+ * Windows_Server-2022-English-Full-Base. Random tokens fail: they split into many
+ * one-letter pieces or vowel-less fragments ("aB3dE5", "Xk9pQ2wRt").
+ */
+export function isStructuredIdentifier(token: string): boolean {
+	let pieces = 0;
+	let letters = 0;
+	let singles = 0;
+	for (const part of token.split(/[-_.~+=]+/)) {
+		if (!part) continue;
+		const ps = part.match(PIECE_RE) ?? [];
+		if (ps.join("") !== part) return false;
+		for (const p of ps) {
+			pieces++;
+			if (/^\d+$/.test(p)) {
+				if (p.length > 8) return false;
+				continue;
+			}
+			letters++;
+			if (p.length === 1) {
+				singles++;
+				continue;
+			}
+			if (/^[A-Z]+$/.test(p)) {
+				if (p.length > 8) return false; // long all-caps runs look random
+				continue;
+			}
+			if (!/[aeiouy]/i.test(p) && !TECH_ABBREVIATION_RE.test(p)) return false;
+		}
+	}
+	return letters > 0 && singles <= 1 && token.length / Math.max(pieces, 1) >= 3;
+}
+
+/** AWS CDK / CloudFormation logical IDs: a readable name plus an 8-char hex hash, e.g. ApiDeploymentA1B2C3D4. */
+export function isCdkLogicalId(token: string): boolean {
+	const m = /^([A-Za-z][A-Za-z0-9]{4,})([0-9A-F]{8})$/.exec(token);
+	return !!m && isStructuredIdentifier(m[1]);
+}
+
+/**
+ * Public identifiers documented by AWS that look like keys but are not credentials:
+ * - ELB/ALB/NLB TLS policies (docs: describe-ssl-policies)
+ * - CloudFront viewer security policies (TLSv1.2_2021, ...)
+ * - IAM unique IDs: users, roles, groups, policies, instance profiles, ... (docs: reference_identifiers).
+ *   Access key prefixes (AKIA, ASIA, ABIA, ACCA) are deliberately NOT listed.
+ */
+const PUBLIC_IDENTIFIER_RES = [
+	/^ELBSecurityPolicy[A-Za-z0-9-]*$/,
+	/^(TLSv1(\.\d)?_\d{4}|SSLv3)$/,
+	/^A(GPA|IDA|IPA|NPA|NVA|PKA|ROA|SCA|WPA|WPO)[A-Z0-9]{12,20}$/,
+];
+
+export function isPublicIdentifier(value: string): boolean {
+	return PUBLIC_IDENTIFIER_RES.some((re) => re.test(value));
 }
 
 /** Shannon entropy in bits per character. */

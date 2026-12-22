@@ -3,6 +3,22 @@
 Pi shows entries newer than the installed version under "Extension Updates" after `pi update`.
 Bump `version` in `package.json` together with a new heading here.
 
+## [0.1.4]
+
+Fewer false positives on AWS and infrastructure code (checked against the AWS documentation):
+- ELB/ALB/NLB TLS policy names (`ELBSecurityPolicy-TLS13-1-2-Res-2021-06`, 49/49 from the AWS docs) are no
+  longer redacted. Before: 48/49 were.
+- AWS managed policy names (`AmazonEC2ContainerRegistryReadOnly`, 132/132 from the AWS docs). Before: 99/132 were.
+- CloudFront security policies (`TLSv1.2_2021`), IAM unique IDs (`AIDA…`, `AROA…`, `ANPA…`; not credentials per
+  the IAM docs), AMI names and CDK logical IDs.
+- Terraform settings: `authorization_type`, `authentication_mode`, `authorizer_id`, `auth_flow`,
+  `cookie_behavior`, `credential_process`.
+- The random-string check now skips names made of words, acronyms and short numbers. Random tokens are still
+  caught (0.012% newly skipped in a 50,000-token test).
+- CredSweeper's `UUID` rule is ignored (IDs such as pi session IDs are not secrets). Configurable via
+  `credsweeper.ignoreRules`.
+- Access key IDs (`AKIA…`, `ASIA…`) and secret access keys are still redacted.
+
 ## [0.1.3]
 
 - Fixed false positives: prose like `secret-redact: message …` or `password: correct horse` in comments was

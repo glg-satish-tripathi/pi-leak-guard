@@ -144,7 +144,7 @@ On top of both, Leak Guard adds what neither tool does for an AI agent:
 - 47 extra format rules of our own (AWS, GitHub, Slack, Stripe, OpenAI, Anthropic, JWTs, private keys, credentials in URLs…)
 - exact matches of your secret env vars and `.env` values
 - key names like `password`, `api_key` or `token` in JSON, YAML, `.env`, code and CLI flags
-- long random-looking strings
+- long random-looking strings (names built from words and numbers, like `ELBSecurityPolicy-TLS13-1-2-2021-06`, are skipped)
 - **base64 and hex decoding:** encoded blobs are decoded and scanned. If they hide a secret, the whole blob is redacted
 
 CredSweeper adds an ML model on top of these when installed.
@@ -215,6 +215,7 @@ Optional. Create `~/.pi/agent/leak-guard.json` (global) or `.pi/leak-guard.json`
 | `tools` | `["*"]` | Which tools' output to scan |
 | `notifySafetyNet` | `false` | Also show a notice when the safety net hides something in history |
 | `credsweeper.mlThreshold` | `low` | `lowest`…`highest`. Lower catches more |
+| `credsweeper.ignoreRules` | `["UUID"]` | CredSweeper rules to ignore |
 | `gitleaks.enabled` | `true` | Use the bundled Gitleaks rules |
 | `gitleaks.disabledRules` | `[]` | Gitleaks rule ids to skip, e.g. `["generic-api-key"]` |
 | `decode.base64` / `decode.hex` | `true` | Decode and scan encoded blobs |

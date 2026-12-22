@@ -5,6 +5,7 @@ import { detectGitleaks } from "./detectors/gitleaks.ts";
 import { detectKeyValues } from "./detectors/keyvalue.ts";
 import type { KnownSecrets } from "./detectors/known.ts";
 import { detectPatterns } from "./detectors/patterns.ts";
+import { isPublicIdentifier } from "./detectors/common.ts";
 import type { CredSweeperEngine } from "./engines/credsweeper.ts";
 import type { Vault } from "./redactor.ts";
 import type { Finding, RedactResult, ScanOptions } from "./types.ts";
@@ -109,7 +110,12 @@ export class Scanner {
 				),
 			);
 		}
-		return findings.filter((f) => !this.isAllowed(f.value, cfg));
+		return findings.filter((f) => !this.isAllowed(f.value, cfg) && !this.isPublic(f));
+	}
+
+	/** Documented public identifiers are never redacted, unless they are the user's own known secrets. */
+	private isPublic(f: Finding): boolean {
+		return f.source !== "known" && f.source !== "vault" && isPublicIdentifier(f.value);
 	}
 
 	/** Whether the CredSweeper engine should be consulted for this scan. */
@@ -129,7 +135,7 @@ export class Scanner {
 		if (opts.useEngine && text.length >= 8 && this.wantsEngine(cfg)) {
 			try {
 				const extra = await this.engine.scan(text, guessFileName(text, opts.fileName));
-				findings.push(...extra.filter((f) => !this.isAllowed(f.value, cfg)));
+				findings.push(...extra.filter((f) => !this.isAllowed(f.value, cfg) && !this.isPublic(f)));
 				engineUsed = true;
 			} catch (err) {
 				engineError = (err as Error).message;

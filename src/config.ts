@@ -74,6 +74,8 @@ export interface RedactConfig {
 		startupTimeoutMs: number;
 		/** Pinned version installed by `/leak-guard setup`. */
 		version: string;
+		/** CredSweeper rule names whose findings are ignored (identifiers, not credentials). */
+		ignoreRules: string[];
 	};
 	allowlist: {
 		/** Exact values that are never redacted. */
@@ -129,6 +131,7 @@ export const DEFAULT_CONFIG: RedactConfig = {
 		timeoutMs: 20_000,
 		startupTimeoutMs: 120_000,
 		version: "1.19.6",
+		ignoreRules: ["UUID"],
 	},
 	allowlist: {
 		values: [],

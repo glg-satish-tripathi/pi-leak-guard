@@ -1,5 +1,5 @@
 import type { Finding } from "../types.ts";
-import { isUnlikelySecretValue, shannonEntropy } from "./common.ts";
+import { isCdkLogicalId, isPublicIdentifier, isStructuredIdentifier, isUnlikelySecretValue, shannonEntropy } from "./common.ts";
 
 /**
  * Candidate tokens: long runs of base64/base64url-ish characters.
@@ -35,6 +35,8 @@ export function detectHighEntropy(text: string, opts: EntropyOptions): Finding[]
 		if (HEX_RE.test(token)) continue;
 		if (UUID_RE.test(token)) continue;
 		if (HASH_PREFIX_RE.test(token)) continue;
+		// Human-made names (AWS policy names, AMI names, CDK logical IDs), not random keys.
+		if (isPublicIdentifier(token) || isStructuredIdentifier(token) || isCdkLogicalId(token)) continue;
 		// Identifiers: CONSTANT_CASE, snake_case, kebab-case, camelCase without digits.
 		if (!/[0-9]/.test(token)) continue;
 		if (!/[a-z]/.test(token) || !/[A-Z]/.test(token)) continue;

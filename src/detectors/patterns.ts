@@ -161,6 +161,8 @@ export function detectPatterns(text: string, minLength: number): Finding[] {
 			const value = m[rule.group ?? 0];
 			if (!value) continue;
 			if (!rule.strict && isUnlikelySecretValue(value, Math.min(minLength, 4))) continue;
+			// "Authorization: Bearer 162512..." in Observe-style headers: a numeric account ID, not the token.
+			if ((rule.type === "auth_header" || rule.type === "bearer_token") && /^\d+$/.test(value)) continue;
 			findings.push({ value, type: rule.type, source: "pattern", confidence: rule.confidence ?? 0.9 });
 		}
 	}

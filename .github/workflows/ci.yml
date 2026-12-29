@@ -22,5 +22,8 @@ jobs:
       - name: Type-check
         run: npm run check
 
+      - name: Detector regression tests
+        run: npm test
+
       - name: Validate bundled Gitleaks rules
         run: node scripts/validate-gitleaks.mjs

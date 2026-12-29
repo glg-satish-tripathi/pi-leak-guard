@@ -5,7 +5,7 @@ import { detectGitleaks } from "./detectors/gitleaks.ts";
 import { detectKeyValues } from "./detectors/keyvalue.ts";
 import type { KnownSecrets } from "./detectors/known.ts";
 import { detectPatterns } from "./detectors/patterns.ts";
-import { isPublicIdentifier } from "./detectors/common.ts";
+import { isPublicIdentifier, isUnlikelySecretValue } from "./detectors/common.ts";
 import type { CredSweeperEngine } from "./engines/credsweeper.ts";
 import type { Vault } from "./redactor.ts";
 import type { Finding, RedactResult, ScanOptions } from "./types.ts";
@@ -115,7 +115,10 @@ export class Scanner {
 
 	/** Documented public identifiers are never redacted, unless they are the user's own known secrets. */
 	private isPublic(f: Finding): boolean {
-		return f.source !== "known" && f.source !== "vault" && isPublicIdentifier(f.value);
+		if (f.source === "known" || f.source === "vault") return false;
+		if (isPublicIdentifier(f.value)) return true;
+		// Gitleaks' generic rule has no format to anchor on: apply the same placeholder/fixture filter.
+		return f.source === "gitleaks" && f.type.startsWith("generic") && isUnlikelySecretValue(f.value, 4);
 	}
 
 	/** Whether the CredSweeper engine should be consulted for this scan. */

@@ -13,7 +13,7 @@ const SENSITIVE_KEY_RE =
 
 /** Key names that contain a sensitive word but normally hold non-secret metadata. */
 const NON_SECRET_KEY_RE =
-	/(^author(s|ed|ship|[_.-]?(name|email|id|url))?$|authority|oauth[_.-]?(url|uri|endpoint)|token[_.-]?(type|url|uri|endpoint|count|limit|length|expir\w*|ttl)|max[_.-]?tokens?|tokens?[_.-]?(max|used|usage|total)|tokeniz|auth(?:orization|entication|orizer)?[_.-]?(url|uri|type|method|mode|provider|domain|endpoint|enabled|required|header[_.-]?name|strategy|scheme|scopes?|flows?|id|arn|name|source)|^authorizer|cookies?[_.-]?(behaviou?r|config|names?|forward\w*|whitelist|policy|path|domain|secure|same[_.-]?site|max[_.-]?age|ttl)|credentials?[_.-]?(process|source|provider|type|chain)|password[_.-]?(policy|length|min|max|hint|reset|field|label|rules?|strength|changed\w*|expir\w*)|(secret|key|token|password|credential)s?[_.-]?(name|ref|arn|id|path|file|dir|type|size|length|version|source|provider|store|manager|location)$|^(public|pub)[_.-]?key|key[_.-]?(id|name|path|file)$|(_|-|\.|^)(file|path|dir|env|prompt)$)/i;
+	/(^author(?!i[sz])|authority|oauth[_.-]?(url|uri|endpoint)|token[_.-]?(type|url|uri|endpoint|count|limit|length|expir\w*|ttl)|max[_.-]?tokens?|tokens?[_.-]?(max|used|usage|total)|tokeniz|auth(?:orization|entication|orizer)?[_.-]?(url|uri|type|method|mode|provider|domain|endpoint|enabled|required|header[_.-]?name|strategy|scheme|scopes?|flows?|id|arn|name|source)|^authorizer|cookies?[_.-]?(behaviou?r|config|names?|forward\w*|whitelist|policy|path|domain|secure|same[_.-]?site|max[_.-]?age|ttl)|credentials?[_.-]?(process|source|provider|type|chain)|password[_.-]?(policy|length|min|max|hint|reset|field|label|rules?|strength|changed\w*|expir\w*)|(secret|key|token|password|credential)s?[_.-]?(name|ref|arn|id|path|file|dir|type|size|length|version|source|provider|store|manager|location)$|^(public|pub)[_.-]?key|key[_.-]?(id|name|path|file)$|(_|-|\.|^)(file|path|dir|env|prompt)$)/i;
 
 export function isSensitiveKey(key: string): boolean {
 	return SENSITIVE_KEY_RE.test(key) && !NON_SECRET_KEY_RE.test(key);
@@ -47,9 +47,32 @@ const REFERENCE_VALUE_RE =
  * True if the value is obviously not a real secret: placeholder, variable
  * reference, empty, too short, or one of our own redaction placeholders.
  */
+/** Values that say they are fake: sample-app, demo.token, my-test-key, fixture_user. */
+const FIXTURE_WORD_RE =
+	/(?:^|[^A-Za-z])(example|sample|dummy|fake|mock|demo|placeholder|fixture|synthetic|test)(?:[^A-Za-z]|$)/i;
+
+export function isFixtureValue(value: string): boolean {
+	return FIXTURE_WORD_RE.test(value);
+}
+
+/**
+ * Documentation placeholders written as constant names: INSTALLATION_ACCESS_TOKEN,
+ * YOUR-API-KEY, GITHUB_TOKEN. Random all-caps keys do not split into readable words.
+ */
+export function isPlaceholderName(value: string): boolean {
+	if (!/^[A-Z][A-Z0-9]*(?:[_-][A-Z0-9]+)+$/.test(value)) return false;
+	const parts = value.split(/[_-]/);
+	return parts.every((p) => p.length <= 20) && parts.some((p) => PLACEHOLDER_WORD_RE.test(p));
+}
+
+/** Words that mark a CONSTANT_NAME as "put your value here". */
+const PLACEHOLDER_WORD_RE =
+	/^(TOKEN|TOKENS|KEY|KEYS|SECRET|SECRETS|PASSWORD|PASS|PASSWD|PWD|JWT|CREDENTIAL|CREDENTIALS|AUTH|ACCESS|API|YOUR|MY|HERE|VALUE|ID|APP|INSTALLATION|CLIENT|BEARER|PAT|SIGNATURE|CERT|CERTIFICATE|USERNAME|USER|NAME|CODE)$/;
+
 export function isUnlikelySecretValue(value: string, minLength: number): boolean {
 	const v = value.trim();
 	if (v.length < minLength) return true;
+	if (isFixtureValue(v) || isPlaceholderName(v)) return true;
 	if (containsPlaceholder(v) || /REDACTED/i.test(v)) return true;
 	if (PLACEHOLDER_VALUE_RE.test(v)) return true;
 	if (REFERENCE_VALUE_RE.test(v)) return true;

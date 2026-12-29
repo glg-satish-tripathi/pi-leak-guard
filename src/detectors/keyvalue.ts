@@ -1,5 +1,5 @@
 import type { Finding } from "../types.ts";
-import { isSensitiveKey, isUnlikelySecretValue, typeFromKey } from "./common.ts";
+import { isSensitiveKey, isStructuredIdentifier, isUnlikelySecretValue, typeFromKey } from "./common.ts";
 
 /**
  * Key/value assignments in JSON, YAML, .env, INI, TOML, HTTP headers and code:
@@ -28,6 +28,51 @@ const COMMON_VALUE_RE =
 function isCodeIdentifier(value: string): boolean {
 	if (!/^[A-Za-z_$][A-Za-z_$]*$/.test(value)) return false; // digits or symbols: could be a real secret
 	return /[a-z][A-Z]/.test(value) || /[_$]/.test(value);
+}
+
+/** "Authorization: " inside a value, e.g. AUTH_HEADER="Authorization: Bearer $TOKEN". */
+const AUTH_PREFIX_RE = /^(?:proxy-)?authorization\s*:\s*/i;
+/** HTTP auth schemes. Only the credential after them is secret. */
+const SCHEME_RE = /^(?:bearer|basic|token|digest|bot|apikey|api-key|ssws|negotiate|hmac)\s+/i;
+/** Template / variable references: ${X}, {{x}}, $X, $(x), %X%, {x}, <x>. */
+const TEMPLATE_REF_RE =
+	/\$\{[^}]*\}|\{\{[^}]*\}\}|\$\(?[A-Za-z_][A-Za-z0-9_]*\)?|%[A-Za-z_][A-Za-z0-9_]*%|\{[A-Za-z_][\w.]*\}|<[^<>\n]{1,40}>/g;
+
+/**
+ * The parts of a value that could actually be the credential.
+ * "Bearer abc" -> ["abc"], f"Bearer {token}" -> [], "Bearer 162512 ${TOKEN}" -> [] (ID + reference).
+ */
+function credentialParts(raw: string, minLength: number): string[] {
+	let v = raw.trim();
+	const pyString = /^[fbrFBR]{1,2}(["'`])([\s\S]*?)\1?[,;]?$/.exec(v); // Python f"..."/b"..."
+	if (pyString) v = pyString[2];
+	v = v.replace(/^["'`]+|["'`,;]+$/g, "").trim();
+	const withoutPrefix = v.replace(AUTH_PREFIX_RE, "");
+	if (SCHEME_RE.test(withoutPrefix)) {
+		return withoutPrefix
+			.replace(SCHEME_RE, "")
+			.split(/\s+/)
+			.map((p) => p.replace(/^["'`]+|["'`,;]+$/g, ""))
+			.filter((p) => p && !/^\d+$/.test(p) && !isOnlyReferences(p));
+	}
+	// A value that is mostly template references ("${TOKEN}", "Bearer-less $X:$Y") is not a secret.
+	if (raw.match(TEMPLATE_REF_RE)) {
+		const rest = raw.replace(TEMPLATE_REF_RE, "").replace(/[\s"'`,;:+.()=-]/g, "");
+		if (rest.length < minLength) return [];
+	}
+	return [raw];
+}
+
+function isOnlyReferences(p: string): boolean {
+	return p.replace(TEMPLATE_REF_RE, "").replace(/[\s"'`,;:+.()=-]/g, "").length === 0;
+}
+
+/**
+ * Readable names such as "lattice", "sample-app", "oidc", "github_app". Under auth/token
+ * keys these are modes or fixture names, not credentials. (Password keys still flag them.)
+ */
+function isReadableName(value: string): boolean {
+	return /^[A-Za-z][A-Za-z0-9_.-]*$/.test(value) && isStructuredIdentifier(value);
 }
 
 function normalizeKey(s: string): string {
@@ -80,23 +125,33 @@ export function detectKeyValues(text: string, minLength: number): Finding[] {
 			}
 		}
 
-		if (isNoise(key, value, minLength, quoted !== undefined)) continue;
-		findings.push({ value, type: typeFromKey(key), source: "keyvalue", confidence: quoted ? 0.8 : 0.7 });
+		const type = typeFromKey(key);
+		for (const part of credentialParts(value, minLength)) {
+			if (isNoise(key, part, minLength, quoted !== undefined || part !== value)) continue;
+			if (type !== "password" && (isReadableName(part) || /^\d+$/.test(part))) continue; // names, numeric IDs
+			findings.push({ value: part, type, source: "keyvalue", confidence: quoted ? 0.8 : 0.7 });
+		}
 	}
 
 	for (const m of text.matchAll(FLAG_RE)) {
 		const key = m[1];
 		if (!isSensitiveKey(key)) continue;
 		const value = m[2] ?? m[3] ?? m[4];
-		if (!value || isNoise(key, value, minLength, m[4] === undefined)) continue;
-		findings.push({ value, type: typeFromKey(key), source: "keyvalue", confidence: 0.75 });
+		if (!value) continue;
+		const type = typeFromKey(key);
+		for (const part of credentialParts(value, minLength)) {
+			if (isNoise(key, part, minLength, m[4] === undefined || part !== value)) continue;
+			if (type !== "password" && (isReadableName(part) || /^\d+$/.test(part))) continue;
+			findings.push({ value: part, type, source: "keyvalue", confidence: 0.75 });
+		}
 	}
 
 	for (const m of text.matchAll(PHRASE_RE)) {
 		const key = m[1];
 		const value = stripTrailingPunctuation(m[2]);
-		// Prose is noisy: require something that does not look like a plain word.
+		// Prose is noisy: require something that does not look like a plain word or a number.
 		if (!/[^A-Za-z]/.test(value)) continue;
+		if (typeFromKey(key) !== "password" && /^\d+$/.test(value)) continue;
 		if (isNoise(key, value, minLength)) continue;
 		findings.push({ value, type: typeFromKey(key), source: "keyvalue", confidence: 0.6 });
 	}

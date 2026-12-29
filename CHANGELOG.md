@@ -3,6 +3,22 @@
 Pi shows entries newer than the installed version under "Extension Updates" after `pi update`.
 Bump `version` in `package.json` together with a new heading here.
 
+## [0.1.6]
+
+Fewer false positives in authentication code, fixtures and docs:
+- `Authorization` headers: only the credential after `Bearer`/`Basic`/… is checked and hidden. Template
+  references (`${TOKEN}`, `$TOKEN`, `{token}`, `<JWT>`), numeric account IDs and placeholder names
+  (`INSTALLATION_ACCESS_TOKEN`, `YOUR-TOKEN`) are no longer redacted.
+- Values that say they are fake are not secrets: containing `sample`, `example`, `demo`, `test`, `mock`,
+  `fake`, `dummy`, `fixture`, `placeholder` or `synthetic` as a word (known token formats are still redacted).
+- Readable names and numeric IDs under `auth`/`token` keys (`auth: "lattice"`, `authorization: 'sample-app'`)
+  are not redacted. Under `password` keys they still are.
+- `author_*` keys (`author_login`) are no longer treated as `auth`.
+- Session vault: only strong values (8+ characters with digits or symbols) are re-redacted everywhere they
+  reappear. Plain words are no longer replaced inside URLs and unrelated code.
+- New regression test suite (`npm test`, run in CI) covering every false positive reported so far and the
+  secrets that must stay redacted.
+
 ## [0.1.5]
 
 - Fixed false positives in the random-string check for `NAME=value` tokens (env lines, URL query strings):

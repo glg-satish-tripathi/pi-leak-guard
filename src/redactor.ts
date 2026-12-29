@@ -38,6 +38,9 @@ export class Vault {
 	findingsIn(text: string): Finding[] {
 		const out: Finding[] = [];
 		for (const [value, placeholder] of this.byValue) {
+			// Short or plain-word values ("lattice", "sample-app") are only redacted where a
+			// detector finds them in context. Re-redacting them everywhere hit URLs and code.
+			if (!isWorthPropagating(value)) continue;
 			if (text.includes(value)) {
 				const type = /\[REDACTED:([a-z0-9_]+)#/.exec(placeholder)?.[1] ?? "secret";
 				out.push({ value, type, source: "vault", confidence: 1 });
@@ -162,6 +165,13 @@ export class Vault {
 		});
 		return { text: out, restored, unknown: [...unknown] };
 	}
+}
+
+/** Values strong enough to redact everywhere they reappear in the session. */
+function isWorthPropagating(value: string): boolean {
+	if (value.length < 8) return false;
+	if (/^[A-Za-z]+(?:[-_ .][A-Za-z]+)*$/.test(value)) return false; // words / slugs, no digits or symbols
+	return true;
 }
 
 /** Highest placeholder number in a blob of text (used to seed the counter on resume). */

@@ -260,6 +260,7 @@ grep -F -f /tmp/redact-secrets.list .pi/provider-payload.log && echo "LEAK" || e
 
 - It reduces accidental leaks. It is **not a guarantee**.
 - Custom formats with no telling key name can slip through.
+- Values containing `test`, `demo`, `sample`, `example`, `mock`, `fake` or `dummy` as a word are treated as fixtures and not redacted (known token formats still are).
 - Encoding is only decoded one level deep, and only for base64 and hex. Text inside images is not detected.
 - Your local session file can contain real values that were restored into edits. The model still sees only placeholders.
 </details>

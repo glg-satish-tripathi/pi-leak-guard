@@ -1,6 +1,6 @@
 {
   "name": "pi-leak-guard",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Pi extension that detects and redacts credentials in pasted input and tool output before they reach the model.",
   "type": "module",
   "license": "MIT",
@@ -30,7 +30,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "sync:gitleaks": "uv run --python 3.12 --no-project python scripts/sync_gitleaks.py",
-    "validate:gitleaks": "node scripts/validate-gitleaks.mjs"
+    "validate:gitleaks": "node scripts/validate-gitleaks.mjs",
+    "test": "node --experimental-transform-types --no-warnings --test tests/*.test.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
